@@ -34,6 +34,14 @@ Production D1 migrations through 0033 were applied on 2026-12-02 after a private
 
 Cloudflare Workers Builds deploys the Worker; this repository intentionally does not apply D1 migrations as part of every Git build. Read the [production release and migration guide](PRODUCTION_RELEASES.md) before each schema release.
 
+## Marketing site Pages build
+
+The marketing site source is in `M-SAUD/zellinksite` on `main`. Its auth-aware header and `public/_headers` CSP rule are pushed in commit `f52d53c`. Local `npm run check` passes with no diagnostics, and `npm run build` generates 42 pages in `dist`. A live HEAD request currently includes the CSP rule and permits connections to `https://app.zellinkstudio.com`. The live portal status endpoint still returns 404 until the Worker release is deployed.
+
+The Cloudflare Pages project list has no Zellink project connected to Git. Connect the repository in **Workers & Pages → Create application → Pages → Connect to Git**. Use the repository root, `main`, build command `npm run build`, and output directory `dist`. Cloudflare says a Direct Upload Pages project cannot be converted to Git integration; a new Git-connected project is required. Before adding `zellinkstudio.com` to a new project, identify which current project or host serves the domain, preview the new `.pages.dev` build, then make the domain change to avoid interrupting the live site. See [Pages Git integration](https://developers.cloudflare.com/pages/configuration/git-integration/) and [the Direct Upload limitation](https://developers.cloudflare.com/pages/get-started/direct-upload/).
+
+After the Worker and Pages releases are live, verify the portal button with one browser profile: signed out should show **Client login**; signing into the portal and returning to the marketing tab should show **Dashboard**; signing out again should restore **Client login**. Block `/api/auth/status` in DevTools and reload to confirm it stays on the safe **Client login** fallback.
+
 Before a live migration, create a private D1 export and check the pending migrations:
 
     New-Item -ItemType Directory -Path .secrets -Force | Out-Null
