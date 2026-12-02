@@ -43,17 +43,17 @@ Cloudflare holds the cron schedule. The Worker decides what is due using D1 reco
 
 ## Release status
 
-Cloudflare's last recorded production Worker is `5d21b8fa-f66f-4875-9e49-9ebf59e8fd9c`, deployed December 1. D1 migrations through 0033 were applied December 2 after a private export; the matching Worker source awaits this push. The last read-only check found zero users, organizations and requests. [First user setup](FIRST_USER.md)
+Cloudflare's last recorded production Worker is `5d21b8fa-f66f-4875-9e49-9ebf59e8fd9c`, deployed December 1. Source commit `b3b410d` reached `M-SAUD/AgencyOS` `main` on December 2, but no new Worker deployment appeared after the push; the live health check still reports uploads disabled. D1 migrations through 0033 were applied December 2 after a private export. The last read-only check found zero users, organizations and requests. [First user setup](FIRST_USER.md)
 
 Live checks confirmed the current frontend bundle and push service worker, returned 401 for anonymous Profile API access, and reported no pending D1 migrations or foreign-key violations. The release contains MFA, browser push and account-mail encryption secrets. Email sender configuration and Slack credentials/mappings are missing. Container listing still reports that Workers Paid is required; uploads remain disabled. Authenticated MFA and push-device checks are pending first-admin setup.
 
-The current source adds studio teams, workflow fixes, client dashboard/checklist, logo settings, automated client emails, optional PostHog and direct uploads without a scanner. Local and production D1 have migrations through 0033. Current typecheck, all 39 tests, production build, migration checks and Wrangler dry run pass; this push is pending Worker deployment.
+The current source adds studio teams, workflow fixes, client dashboard/checklist, logo settings, automated client emails, optional PostHog and direct uploads without a scanner. Local and production D1 have migrations through 0033. Current typecheck, all 39 tests, production build, migration checks and Wrangler dry run pass. Source commit `b3b410d` is pushed; Cloudflare deployment is still unverified.
 
 | Remaining work | What to verify or decide |
 | --- | --- |
 | Production alerts | Verify email delivery to an authorized recipient, Slack routing and push subscription/delivery. A working cron alone does not verify delivery. |
 | First administrator | Pending. Production D1 still reports bootstrap pending and zero users as of 2026-12-01. Create the account with the private interactive script; no production demo seed or default password exists. |
-| Git-based deployment (HIGH priority) | Owner reports Workers Builds dashboard setup; initial `main` build verification pending | The active `M-SAUD` account has write access. Verify this push triggers the existing Worker build and deployment; if not, follow [GitHub-to-Cloudflare guide](GITHUB_CLOUDFLARE_DEPLOY.md). |
+| Git-based deployment (HIGH priority) | Commit `b3b410d` reached `main`; no matching Worker deployment appeared in the latest check. | Confirm Workers Builds uses `M-SAUD/AgencyOS` and branch `main`, then verify the build log and live health response. If no build appears, follow [GitHub-to-Cloudflare guide](GITHUB_CLOUDFLARE_DEPLOY.md). |
 | External integrations | Configure/verify email sender and Slack bot/channel mappings; verify a push device after first-admin setup. See [latest deployment](DEPLOYMENT_2026-12-01.md). |
 | Upload smoke check | After the Worker deploy, test supported extensions, mismatch rejection, 20 MiB size limit, 10-file cap, private R2 writes, authorized download, client sharing and the malware_scan_skipped flag. Use trusted files because there is no malware scanning. |
 | Email/browser-push event delivery | The ten audiences and channels are approved in [NOTIFICATIONS.md](NOTIFICATIONS.md); wire each event and verify email sender, recipient resolution, retries and real delivery. Grouping additional routine status changes remains undecided. |

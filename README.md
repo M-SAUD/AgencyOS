@@ -75,7 +75,7 @@ Run typecheck and production build before release:
 
 Do not apply a production migration automatically on every push. Review the SQL, back up D1, check pending migrations, apply to the named production database, deploy compatible code, then smoke-check roles and data. Worker rollback does not undo D1 schema changes. Read [Production releases and D1 migrations](docs/PRODUCTION_RELEASES.md) and [GitHub connection steps](docs/GITHUB_CLOUDFLARE_DEPLOY.md) before a live release.
 
-The canonical remote is `M-SAUD/AgencyOS`. The last push did not trigger a new Worker deployment. In Cloudflare, connect the `zellink-studio` Worker to this repository and `main` under Settings → Builds; see the [connection steps](docs/GITHUB_CLOUDFLARE_DEPLOY.md). The manual path is `npm run deploy:core` after migration and release review.
+The canonical remote is `M-SAUD/AgencyOS`. Commit `b3b410d` reached `main` on 2026-12-02, but no matching Worker deployment appeared in the latest check; production still reports uploads disabled. Confirm Workers Builds is connected to this repository and branch under Settings → Builds. See the [connection steps](docs/GITHUB_CLOUDFLARE_DEPLOY.md). The manual path is `npm run deploy:core` after migration and release review.
 
 ## Project layout
 
