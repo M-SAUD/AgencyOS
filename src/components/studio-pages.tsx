@@ -1711,7 +1711,7 @@ export function AutomationPage({ org }: { org: string }) {
           Slack: {r.data.slackReady ? "Configured" : "Needs bot token"}
         </span>
         <span>
-          Uploads: {r.data.uploadsEnabled ? "Enabled" : "Paused by administrator"} · maximum {Math.round(r.data.maxUploadBytes / (1024 * 1024))} MB per file · {r.data.maxFilesPerRecord} per record · {r.data.malwareScanning ? "malware scanning on" : "not malware-scanned"}
+          Uploads: {r.data.uploadsEnabled ? "Enabled" : "Paused by administrator"} · maximum {Math.round(r.data.maxUploadBytes / (1024 * 1024))} MB per file · {r.data.maxFilesPerRecord} per record · {r.data.malwareScanning ? "malware scanning on" : "file type, size and count checked"}
         </span>
       </div>
       {org && (

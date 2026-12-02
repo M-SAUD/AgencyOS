@@ -52,7 +52,7 @@ const groupFor = (id: string) =>
 export function StudioSidebar(p: Props) {
   const { isMobile, setOpenMobile } = useSidebar();
   return (
-    <Sidebar collapsible="offcanvas" className="studio-sidebar">
+    <Sidebar collapsible="icon" className="studio-sidebar">
       <SidebarHeader className="studio-sidebar-header">
         <div className="studio-sidebar-brand brand-lockup">
           <img src="/zellink-logo.png" alt="" />
@@ -98,6 +98,7 @@ export function StudioSidebar(p: Props) {
                       <SidebarMenuButton
                         asChild
                         isActive={p.activeView === i.id}
+                        tooltip={i.label}
                         className="studio-nav-button"
                       >
                         <Link
@@ -105,6 +106,7 @@ export function StudioSidebar(p: Props) {
                           aria-current={
                             p.activeView === i.id ? "page" : undefined
                           }
+                          aria-label={i.label}
                           onClick={() => {
                             if (isMobile) setOpenMobile(false);
                           }}

@@ -91,11 +91,11 @@ export function ClientChecklistSettings({ org, canManageItems = true }: { org: s
   return (
     <Card className="surface-card client-checklist-admin">
       <div className="card-heading-row">
-        <div><span className="eyebrow">CLIENT SETUP</span><h3>Client setup checklist</h3></div>
+        <div><h3>Client setup steps</h3></div>
         <span className="count-pill">{items.length}</span>
       </div>
-      {canManageItems && <p>Add client-specific tasks such as a deposit or enabling browser alerts. Choose whether the client or Zellink completes each item.</p>}
-      {!canManageItems && <p>Review studio-owned setup tasks. Client-owned steps are completed in the client workspace.</p>}
+      {canManageItems && <p>Add steps such as confirming a deposit or turning on browser alerts. Choose who completes each one.</p>}
+      {!canManageItems && <p>Review steps assigned to the studio team. Clients complete their own steps in their account.</p>}
       {canManageItems && <form className="client-checklist-admin-form" onSubmit={saveItem} key={editing?.id ?? "new"}>
         <Input name="title" required minLength={2} maxLength={120} placeholder="Checklist item, e.g. Confirm 50% deposit" defaultValue={editing?.title ?? ""} />
         <Textarea name="description" maxLength={500} placeholder="Optional note or next step" defaultValue={editing?.description ?? ""} />
@@ -117,7 +117,7 @@ export function ClientChecklistSettings({ org, canManageItems = true }: { org: s
             return (
               <div className="client-checklist-admin-row" key={item.id}>
                 <span className="checklist-state">{done ? <Check size={15} /> : <Circle size={15} />}</span>
-                <span className="client-checklist-item-copy"><strong>{item.title}</strong><small>{item.builtin ? done ? "Reviewed by your PM" : item.state === "submitted" || item.state === "pm_review" ? "Waiting for PM review" : "Client onboarding shared with your PM" : item.completion_owner === "client" ? `${item.client_completed_count} of ${item.total_client_members} client members marked complete` : done ? "Completed by Zellink" : "Assigned to Zellink"}</small></span>
+                <span className="client-checklist-item-copy"><strong>{item.title}</strong><small>{item.builtin ? done ? "Reviewed by your project manager" : item.state === "submitted" || item.state === "pm_review" ? "Waiting for project manager review" : "Setup details sent to your project manager" : item.completion_owner === "client" ? `${item.client_completed_count} of ${item.total_client_members} people finished this step` : done ? "Completed by the studio" : "Assigned to the studio"}</small></span>
                 {!item.builtin && item.completion_owner === "studio" && <Button size="sm" variant={done ? "ghost" : "outline"} disabled={busy} onClick={() => updateStudioCompletion(item, !done)}>{done ? "Reopen" : "Mark done"}</Button>}
                 {canManageItems && !item.builtin && <Button size="icon" variant="ghost" disabled={busy} aria-label={`Edit ${item.title}`} onClick={() => { setEditing(item); setDeleting(null); setMessage(""); }}><Pencil size={15} /></Button>}
                 {canManageItems && !item.builtin && (deleting === item.id ? <Button size="sm" variant="destructive" disabled={busy} onClick={() => archiveItem(item)}>Confirm remove</Button> : <Button size="icon" variant="ghost" disabled={busy} aria-label={`Remove ${item.title}`} onClick={() => archiveItem(item)}><Trash2 size={15} /></Button>)}

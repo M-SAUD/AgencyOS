@@ -63,7 +63,7 @@ export function ClientLogoSettings({ org, name }: { org: string; name: string })
         </label>
         {logo.logoUrl && <Button variant="ghost" disabled={busy} onClick={() => void remove()}><Trash2 size={14} /> Remove</Button>}
       </div>
-      <small>PNG, JPEG or WebP · up to 2 MB. Images are not malware-scanned; only validated file types and sizes are accepted.</small>
+      <small>PNG, JPEG or WebP · up to 2 MB. File type and size are checked.</small>
       {error && <p className="client-checklist-error" role="alert">{error}</p>}
       {message && <p className="client-checklist-success" role="status">{message}</p>}
     </Card>

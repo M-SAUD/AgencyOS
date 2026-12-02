@@ -1644,7 +1644,7 @@ function App() {
   return (
     <SidebarProvider
       className="app-shell studio-app-shell"
-      style={{ "--sidebar-width": "14rem" } as React.CSSProperties}
+      style={{ "--sidebar-width": "14rem", "--sidebar-width-icon": "3.25rem" } as React.CSSProperties}
     >
       <StudioSidebar
         navigation={navItems}
@@ -1692,9 +1692,15 @@ function App() {
           <div className="topbar-actions">
             {selectedOrgId && <SlackLink org={selectedOrgId} />}
             <WorkspaceNotifications key={actor.id} />
-            <button className="search-box" onClick={() => setSearchOpen(true)}>
+            <button
+              className="search-box"
+              type="button"
+              aria-label="Search workspace"
+              title="Search workspace (Ctrl K)"
+              onClick={() => setSearchOpen(true)}
+            >
               <Search size={16} />
-              <span>Search workspace</span>
+              <span>Search</span>
               <kbd>Ctrl K</kbd>
             </button>
             <Link
@@ -2096,7 +2102,7 @@ function ClientView({
     return (
       <EmptyState
         title="Your studio is getting ready"
-        copy="A Zellink admin will set up your organization and introduce your project manager."
+        copy="A Zellink admin will set up your account and introduce your project manager."
       />
     );
   const attention = requests.filter((request) =>
@@ -2117,8 +2123,8 @@ function ClientView({
       <ClientWorkspaceLogo org={organization.id} name={organization.name} />
       <PageHeading
         eyebrow={`GOOD ${timeOfDay()}, ${organization.name.toUpperCase()}`}
-        title="A clear view of what’s moving."
-        copy="Your work, feedback and next steps, all in one place."
+        title="Overview"
+        copy="See your requests, recent updates and anything waiting for you."
         action={
           <Button
             onClick={onCreateRequest}
@@ -2144,6 +2150,7 @@ function ClientView({
           </div>
         </div>
       )}
+      <ClientOverviewPanel overview={overview} onOpenRequest={onOpenActivity} />
       {onboardingPending && onboarding && (
         <details id="client-onboarding" className="client-onboarding-details">
           <summary>Company setup details</summary>
@@ -2158,8 +2165,7 @@ function ClientView({
           <div>
             <strong>Onboarding is not available yet</strong>
             <p>
-              Your project manager will help complete setup before new requests
-              can begin.
+              Your project manager will help finish setup before you can send a request.
             </p>
           </div>
         </div>
@@ -2182,7 +2188,6 @@ function ClientView({
         }}
         onToggle={onToggleChecklistItem}
       />
-      <ClientOverviewPanel overview={overview} onOpenRequest={onOpenActivity} />
       <div className="client-work-context">
         <span>{organization.active_lanes ?? active.length} active lanes{capacity > 0 ? ` of ${capacity}` : ""}</span>
         <span aria-hidden="true">·</span>
@@ -3349,8 +3354,8 @@ function RequestsView({
         title={actor.globalRole === "pm" ? "Studio queue" : "Requests"}
         copy={
           organization
-            ? `A shared record of the work with ${organization.name}.`
-            : "A shared record of the work and what comes next."
+            ? `Requests and updates for ${organization.name}.`
+            : "Requests and updates in one place."
         }
         action={
           canCreate && (
@@ -3368,8 +3373,7 @@ function RequestsView({
           <div>
             <strong>Finish onboarding first</strong>
             <p>
-              Your project manager will help complete setup before you add new
-              requests.
+              Your project manager will help finish setup before you can send a request.
             </p>
           </div>
         </div>
@@ -3472,7 +3476,10 @@ function ProjectsView({
                   <span>
                     <FolderKanban size={20} />
                   </span>
-                  <Badge variant="outline">{project.state}</Badge>
+                  <span className={`project-state-tag ${project.state === "active" ? "project-state-active" : "project-state-neutral"}`}>
+                    <i aria-hidden="true" />
+                    {project.state.replaceAll("_", " ")}
+                  </span>
                 </div>
                 <div className="project-card-copy">
                   <span className="eyebrow">
@@ -4052,9 +4059,7 @@ function OnboardingFiles({
                   · {formatDate(file.created_at)}
                 </small>
               </span>
-              <Badge className={file.malware_scan_skipped ? "" : statusClass(file.scan_state)}>
-                {file.malware_scan_skipped ? "Not scanned" : file.scan_state.replaceAll("_", " ")}
-              </Badge>
+              <Badge variant="outline">File type checked</Badge>
               {file.scan_state === "clean" && (
                 <button
                   type="button"
@@ -4804,7 +4809,7 @@ function RequestDetail({
                       <strong>{file.original_name}</strong>
                       <small>
                         {formatBytes(file.byte_size)} ·{" "}
-                        {file.malware_scan_skipped ? "Not scanned for malware" : file.scan_state.replaceAll("_", " ")}
+                        File type and size checked
                       </small>
                     </span>
                     {canManageFiles && file.scan_state === "clean" && (

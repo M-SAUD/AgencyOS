@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { ArrowRight, Check, Circle, Clock3, ListChecks } from "lucide-react";
+import { ArrowRight, Check, CheckCircle2, Circle, Clock3, FilePlus2, ListChecks } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -63,8 +63,7 @@ export function ClientOnboardingChecklist({
         <div className="client-checklist-heading">
           <span className="checklist-icon"><ListChecks size={18} /></span>
           <div>
-            <span className="eyebrow">GETTING STARTED</span>
-            <h2 id="client-checklist-title">Setup checklist</h2>
+            <h2 id="client-checklist-title">Getting started</h2>
           </div>
           <span className="checklist-progress">{completeCount} of {items.length} done</span>
         </div>
@@ -86,16 +85,18 @@ export function ClientOnboardingChecklist({
                 <ListChecks className="checklist-item-icon" size={16} aria-hidden="true" />
                 <span className="checklist-item-copy">
                   <strong>{item.title}</strong>
-                  <small>{item.description || (waitingReview ? "Sent to your PM for review" : item.completion_owner === "studio" ? done ? "Completed by Zellink" : "Zellink team is working on this" : done ? "Completed by you" : "Your checklist item")}</small>
+                  {(item.description || waitingReview || item.completion_owner === "studio" || done) && (
+                    <small>{item.description || (waitingReview ? "Sent to your project manager" : item.completion_owner === "studio" ? done ? "Completed by the studio" : "The studio team is working on this" : "Completed by you")}</small>
+                  )}
                 </span>
                 {item.builtin && !done && !waitingReview && (canContinueSetup
                   ? <Button variant="ghost" size="sm" onClick={onContinueSetup}>Continue setup<ArrowRight size={14} /></Button>
-                  : <small className="checklist-item-owner-note">Ask your workspace owner to complete setup</small>)}
+                  : <small className="checklist-item-owner-note">Ask your company owner to finish setup</small>)}
                 {!item.builtin && item.completion_owner === "client" && <Button variant={done ? "ghost" : "outline"} size="sm" onClick={() => onToggle(item, !done)}>{done ? "Undo" : "Mark done"}</Button>}
               </div>
             );
           })}
-          {items.length === 0 && <p className="client-activity-empty">Your project manager will add any client-specific setup tasks here.</p>}
+          {items.length === 0 && <p className="client-activity-empty">Your project manager will add setup steps here.</p>}
         </div>
       </Card>
     </motion.section>
@@ -111,24 +112,27 @@ export function ClientOverviewPanel({
 }) {
   const summary = overview?.summary;
   const metrics = [
-    { label: "Requests this month", value: summary?.requestsThisMonth ?? "—", note: "Created this month" },
-    { label: "Pending requests", value: summary?.pendingRequests ?? "—", note: "Waiting for work or a next step" },
-    { label: "Completed", value: summary?.completedRequests ?? "—", note: "Delivered requests" },
+    { label: "Requests this month", value: summary?.requestsThisMonth ?? "—", icon: FilePlus2 },
+    { label: "Open requests", value: summary?.pendingRequests ?? "—", note: "Not delivered yet", icon: Clock3 },
+    { label: "Completed", value: summary?.completedRequests ?? "—", note: "Delivered to you", icon: CheckCircle2 },
   ];
   return (
     <div className="client-overview-panel">
       <div className="client-summary-grid">
         {metrics.map((metric) => (
           <Card className="surface-card client-summary-card" key={metric.label}>
-            <span className="eyebrow">{metric.label}</span>
+            <div className="client-summary-card-heading">
+              <span>{metric.label}</span>
+              <metric.icon size={17} aria-hidden="true" />
+            </div>
             <strong>{metric.value}</strong>
-            <small>{metric.note}</small>
+            {metric.note && <small>{metric.note}</small>}
           </Card>
         ))}
       </div>
       <Card className="surface-card client-activity-card">
         <div className="card-heading-row">
-          <div><span className="eyebrow">WORK HISTORY</span><h3>Recent activity</h3></div>
+          <div><h3>Recent activity</h3></div>
           <Clock3 size={16} aria-hidden="true" />
         </div>
         {overview ? overview.activity.length ? (
@@ -152,8 +156,26 @@ export function ClientOverviewPanel({
 }
 
 function statusCopy(status: string | null, event: string): string {
-  if (status) return `Request moved to ${status.replaceAll("_", " ")}`;
-  return event.replaceAll("_", " ");
+  const labels: Record<string, string> = {
+    draft: "Draft created",
+    submitted: "Request submitted",
+    pm_review: "Studio review",
+    needs_client_info: "More details needed",
+    brief_ready: "Brief ready for approval",
+    queued: "Waiting to start",
+    in_progress: "Work started",
+    internal_review: "Studio review",
+    client_review: "Ready for your review",
+    revision_requested: "Changes requested",
+    approved: "Approved",
+    delivered: "Delivered",
+    waiting_on_client: "Waiting for your reply",
+    on_hold: "On hold",
+    cancelled: "Cancelled",
+  };
+  if (status) return labels[status] ?? status.replaceAll("_", " ");
+  const eventLabel = labels[event] ?? event.replaceAll("_", " ");
+  return eventLabel.charAt(0).toUpperCase() + eventLabel.slice(1);
 }
 
 function formatDateTime(value: string, timezone: string): string {

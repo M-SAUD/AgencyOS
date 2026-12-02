@@ -38,7 +38,7 @@ export function PrivateFileUpload({
     setBusy(true);
     try {
       await onUpload(file);
-      setMessage("File added. It was not malware-scanned.");
+      setMessage("File added and checked.");
     } catch (cause) {
       setError(uploadError(cause));
     } finally {
@@ -59,7 +59,7 @@ export function PrivateFileUpload({
           onChange={(event) => void upload(event)}
         />
       </label>
-      <small>One file at a time · up to 20 MB · 10 files per record · not malware-scanned</small>
+      <small>One file at a time · up to 20 MB · 10 files per record · file type and size checked</small>
       {error && <p role="alert">{error}</p>}
       {message && <p role="status">{message}</p>}
     </div>

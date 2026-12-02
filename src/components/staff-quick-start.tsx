@@ -16,9 +16,9 @@ export function StaffQuickStart({ userId, role }: { userId: string; role: "pm" |
       <div>
         <strong>{isPm ? "Quick start for project managers" : "Quick start for specialists"}</strong>
         <p>{isPm
-          ? "Review a client request, prepare a clear brief, assign specialist tasks, then share approved work for client review."
-          : "Open your assigned task, follow the brief and production notes, then submit it for PM review. A Figma link is optional."}</p>
-        <span><ArrowRight size={13} /> {isPm ? "Requests and assignments stay in the client workspace." : "The PM handles client delivery and closes the request."}</span>
+          ? "Review requests, write clear instructions, assign tasks, then send finished work to the client."
+          : "Open your task, follow the instructions, and add a file or link when it’s ready. A Figma link is optional."}</p>
+        <span><ArrowRight size={13} /> {isPm ? "Keep requests and tasks together here." : "Your project manager sends finished work to the client and closes the request."}</span>
       </div>
       <button type="button" aria-label="Dismiss quick start" onClick={() => {
         try { localStorage.setItem(key, "dismissed"); } catch { /* remain dismissible when browser storage is blocked */ }

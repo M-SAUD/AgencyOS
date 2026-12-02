@@ -18,7 +18,7 @@ a { color: inherit; }
 
 .app-shell { height: 100svh; min-height: 0; display: flex; overflow: hidden; background: #f7f6f4; color: #292834; }
 .studio-app-shell { height: 100svh; min-height: 0; overflow: hidden; }
-.studio-sidebar { width: 14rem; border-color: var(--sidebar-border); background: var(--sidebar); }
+.studio-sidebar { border-color: var(--sidebar-border); background: var(--sidebar); }
 .studio-sidebar-header { gap: 0; padding: 14px 13px 12px; }
 .studio-sidebar-brand { display: flex; min-height: 40px; align-items: center; gap: 9px; color: #272433; }
 .studio-sidebar-brand > div { display: grid; gap: 1px; }
@@ -212,7 +212,7 @@ a { color: inherit; }
 .projects-page-grid, .task-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; }
 .project-card { overflow: hidden; }
 .project-banner { display: flex; height: 75px; align-items: center; justify-content: space-between; padding: 14px; }
-.project-banner > span { display: grid; width: 36px; height: 36px; place-items: center; background: rgb(255 255 255 / 78%); }
+.project-banner > span:first-child { display: grid; width: 36px; height: 36px; place-items: center; background: rgb(255 255 255 / 78%); }
 .project-card-copy { padding: 15px; }
 .project-card-copy h3 { margin: 5px 0; color: #403d49; font-family: "Playfair Display", serif; font-size: 17px; font-weight: 500; }
 .project-card-copy > p { min-height: 28px; margin: 0 0 12px; color: #686572; font-size: 12px; line-height: 1.6; }
