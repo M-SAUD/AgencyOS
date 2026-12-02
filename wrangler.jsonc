@@ -48,6 +48,10 @@
   "vars": {
     "APP_MODE": "production",
     "APP_URL": "https://app.zellinkstudio.com",
+    "TURNSTILE_ENABLED": "false",
+    "TURNSTILE_SITE_KEY": "0x4AAAAAAGcGNyvT08SiWRNg",
+    "TURNSTILE_HOSTNAMES": "app.zellinkstudio.com",
+    "MARKETING_SITE_ORIGIN": "https://zellinkstudio.com",
     "MAX_UPLOAD_BYTES": "20971520",
     "MAX_FILES_PER_RECORD": "10",
     "FILE_UPLOADS_ENABLED": "true"

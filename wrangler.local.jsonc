@@ -38,6 +38,7 @@
     "MAX_UPLOAD_BYTES": "20971520",
     "MAX_FILES_PER_RECORD": "10",
     "APP_URL": "http://127.0.0.1:5173",
+    "MARKETING_SITE_ORIGIN": "https://zellinkstudio.com",
     "FILE_UPLOADS_ENABLED": "true"
   },
   "observability": {

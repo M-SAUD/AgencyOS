@@ -1,4 +1,5 @@
 import { allowAuthAttempt } from "./auth-attempts";
+import { verifyTurnstile } from "./turnstile";
 import { accountMailEncryptionConfigured, openAccountMail, sealAccountMail } from "./account-mail";
 import { runAutomationJob, type AutomationSource } from "./automation-jobs";
 import { servicesByPool } from "./pool-services";
@@ -585,9 +586,18 @@ router.post("/api/auth/request-reset", async (c) => {
   if (!(await allowAuthAttempt(c.env, "reset-ip", ip, 20)))
     return c.json({ ok: true });
   const p = z
-    .object({ email: z.string().trim().email().max(254) })
+    .object({ email: z.string().trim().email().max(254), turnstileToken: z.string().max(2048).optional() })
     .safeParse(await c.req.json().catch(() => undefined));
   if (!p.success) return c.json({ error: "invalid_email" }, 400);
+  const turnstile = await verifyTurnstile(
+    c.env,
+    c.req.raw,
+    p.data.turnstileToken,
+    "request_reset",
+  );
+  if (turnstile === "unavailable") return c.json({ error: "turnstile_unavailable" }, 503);
+  if (turnstile === "invalid") return c.json({ error: "turnstile_rejected" }, 403);
+
   const email = normalizeEmail(p.data.email);
   if (!(await allowAuthAttempt(c.env, "reset-address", email, 3)))
     return c.json({ ok: true });

@@ -25,7 +25,7 @@ app.use("*", async (c, next) => {
   c.header("Referrer-Policy", "strict-origin-when-cross-origin");
   c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   c.header("Cross-Origin-Resource-Policy", "same-origin");
-  c.header("Content-Security-Policy", "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; img-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https://us.i.posthog.com https://eu.i.posthog.com");
+  c.header("Content-Security-Policy", "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; img-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com https://us.i.posthog.com https://eu.i.posthog.com");
   if (c.env.APP_MODE !== "development") c.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   if (new URL(c.req.url).pathname.startsWith("/api/")) c.header("Cache-Control", "no-store");
   await next();

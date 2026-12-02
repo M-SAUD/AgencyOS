@@ -260,7 +260,7 @@ describe("platform acceptance rules", () => {
 
   it("limits recovery requests and redemption attempts before doing token work", async () => {
     const fixture = await createOrganization();
-    const preview = { ...env, APP_MODE: "development" };
+    const preview = { ...env, APP_MODE: "development", TURNSTILE_ENABLED: "false" };
     const call = (path: string, ip: string, body: object) =>
       worker.fetch(
         new Request(`https://zellink.test/api/auth/${path}`, {

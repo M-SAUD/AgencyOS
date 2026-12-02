@@ -62,6 +62,7 @@ import { StudioTeamsPage } from "./components/studio-teams-page";
 import { TaskBoard, RequestBoard } from "./components/work-board";
 import { WorkspaceNotifications } from "./components/workspace-notifications";
 import AnodizedInk from "./components/ui/anodized-ink";
+import { TurnstileChallenge, useTurnstileConfig } from "./components/turnstile-challenge";
 import { WizardForm } from "./components/wizard-form";
 import { RequestWizard } from "./components/request-wizard";
 import { trackStudioEvent } from "./lib/analytics";
@@ -695,6 +696,7 @@ function App() {
           email: form.get("email"),
           password: form.get("password"),
           factorCode: form.get("factorCode") || undefined,
+          turnstileToken: form.get("turnstileToken") || undefined,
         }),
       );
       await refreshSession();
@@ -1904,6 +1906,20 @@ function SignIn({
 }) {
   const [showDemos, setShowDemos] = useState(false);
   const [needsFactor, setNeedsFactor] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
+  const turnstile = useTurnstileConfig();
+  const submitSignIn = (event: FormEvent<HTMLFormElement>) => {
+    if (turnstile.loading || (turnstile.enabled && (!turnstile.siteKey || !turnstileToken))) {
+      event.preventDefault();
+      return;
+    }
+    onSubmit(event);
+    if (turnstile.enabled) {
+      setTurnstileToken("");
+      setTurnstileResetKey((value) => value + 1);
+    }
+  };
   useEffect(() => {
     if (error === "mfa_required" || error === "invalid_mfa_code") setNeedsFactor(true);
   }, [error]);
@@ -1931,7 +1947,7 @@ function SignIn({
           <div className="signin-card-heading">
             <h1 id="signin-title">Sign in to your studio</h1>
           </div>
-          <form onSubmit={onSubmit} className="signin-form">
+          <form onSubmit={submitSignIn} className="signin-form">
             <FormField label="Email address">
               <Input
                 type="email"
@@ -1956,12 +1972,33 @@ function SignIn({
                 <Input autoFocus type="text" name="factorCode" autoComplete="one-time-code" autoCapitalize="none" spellCheck={false} maxLength={32} required />
               </FormField>
             )}
+            {turnstile.enabled && turnstile.siteKey && (
+              <>
+                <input type="hidden" name="turnstileToken" value={turnstileToken} />
+                <TurnstileChallenge
+                  key={turnstileResetKey}
+                  siteKey={turnstile.siteKey}
+                  action="login"
+                  resetKey={turnstileResetKey}
+                  onToken={setTurnstileToken}
+                />
+              </>
+            )}
+            {turnstile.enabled && !turnstile.loading && !turnstile.siteKey && (
+              <div className="form-error" role="alert">
+                {turnstile.failed ? "Sign-in protection could not be loaded." : "Sign-in protection is not configured."}
+              </div>
+            )}
             {error && (
               <div className="form-error" role="alert">
                 {humanError(error)}
               </div>
             )}
-            <Button type="submit" disabled={saving} className="signin-submit">
+            <Button
+              type="submit"
+              disabled={saving || turnstile.loading || (turnstile.enabled && (!turnstile.siteKey || !turnstileToken))}
+              className="signin-submit"
+            >
               {saving ? "Signing in…" : "Sign in"}
               <ArrowRight size={16} />
             </Button>
@@ -5711,6 +5748,8 @@ function humanError(code: string) {
         invalid_mfa_code: "Use a fresh authenticator code or an unused recovery code.",
         mfa_rate_limited: "Too many code attempts. Try again in 15 minutes.",
         sign_in_state_changed: "Your sign-in settings changed. Sign in again.",
+        turnstile_rejected: "Complete the security check and try again.",
+        turnstile_unavailable: "Sign-in protection is temporarily unavailable. Try again shortly.",
       } as Record<string, string>
     )[code] ?? code.replaceAll("_", " ")
   );

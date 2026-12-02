@@ -13,5 +13,13 @@
     }
   ],
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "zellink-studio-test-files" }],
-  "vars": { "APP_MODE": "test", "MAX_UPLOAD_BYTES": "20971520", "BOOTSTRAP_SECRET": "test-only-bootstrap-secret" }
+  "vars": {
+    "APP_MODE": "test",
+    "MAX_UPLOAD_BYTES": "20971520",
+    "BOOTSTRAP_SECRET": "test-only-bootstrap-secret",
+    "TURNSTILE_ENABLED": "false",
+    "TURNSTILE_SITE_KEY": "",
+    "TURNSTILE_HOSTNAMES": "",
+    "MARKETING_SITE_ORIGIN": "https://zellinkstudio.com"
+  }
 }

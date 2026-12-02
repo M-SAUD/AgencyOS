@@ -568,3 +568,21 @@ a { color: inherit; }
   .onboarding-files .file-upload-form > button { width: 100%; }
   .team-directory .directory-row > button { margin-left: 0; }
 }
+.turnstile-challenge {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+.turnstile-hint,
+.turnstile-error {
+  color: #6d6878;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.turnstile-error {
+  color: #a33848;
+}

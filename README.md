@@ -7,6 +7,7 @@ Client operations for a creative studio: onboarding, versioned products, agreeme
 - [User guide](docs/USER_GUIDE.md): navigation and daily work by role.
 - [End-to-end workflow](docs/WORKFLOW.md): client requests through specialist review and delivery.
 - [First user guide](docs/FIRST_USER.md): local previews and secure administrator creation.
+- [Turnstile and authentication](docs/TURNSTILE_AND_AUTH.md): bot checks, session lifetime and marketing-site login button.
 - [Operating guide](OPERATING_GUIDE.md): agreements, billing, support and recovery.
 - [Terms and IP drafts](legal/README.md): contract pack and open legal fields.
 - [Cloudflare audit](docs/CLOUDFLARE_AUDIT.md): current setup and limits.
@@ -19,7 +20,7 @@ Client operations for a creative studio: onboarding, versioned products, agreeme
 
 ## Release status
 
-The production app is at https://app.zellinkstudio.com. D1 migrations through 0033 were applied on 2026-12-02 after a private export; the matching Worker source is awaiting this GitHub release. The last read-only check found zero users, organizations and requests, so first-admin bootstrap remains pending. The owner reports Cloudflare dashboard setup; verify this push in Workers Builds history. Email sender and live delivery setup remain pending.
+The production app is at https://app.zellinkstudio.com. D1 migrations through 0033 were applied on 2026-12-02 after a private export. The codebase is maintained in `M-SAUD/AgencyOS` on `main`; verify the latest commit in Workers Builds before treating it as live. The last health check still showed the older upload-disabled Worker. The production Turnstile switch remains off until a real secret is installed. First-admin bootstrap, the production email sender and live delivery remain pending.
 
 Current file policy: uploads go to private R2 after extension, declared media type, file signature, size and count validation. Request/onboarding files accept JPG/JPEG, PNG, WebP, GIF, PDF, TXT, CSV, ZIP, DOCX and PPTX; the default limit is 20 MiB per file and 10 files per record. Profile images are limited to 5 MiB and company logos to 2 MiB. There is no malware scanner. The database and audit record mark accepted files with `malware_scan_skipped`. Authorized downloads still require an active account and matching workspace/request permissions. Admins can turn uploads off with the `FILE_UPLOADS_ENABLED` switch.
 
@@ -54,6 +55,9 @@ wrangler.local.jsonc is for local development. wrangler.core.jsonc is the curren
 | EMAIL and EMAIL_FROM | Cloudflare Email Service and verified sender |
 | ACCOUNT_MAIL_ENCRYPTION_KEY | Encrypts queued invitation and password-reset messages |
 | SLACK_BOT_TOKEN | Slack delivery for configured channels |
+| TURNSTILE_SITE_KEY | Public widget key; safe in app config |
+| TURNSTILE_SECRET | Private Siteverify key; store in `.dev.vars` locally and Cloudflare Worker Secrets in production |
+| TURNSTILE_ENABLED / TURNSTILE_HOSTNAMES | Enable challenge verification and restrict accepted hostnames per environment |
 | VITE_POSTHOG_KEY and VITE_POSTHOG_REGION | Optional browser analytics build values; blank key disables PostHog |
 
 ## Email, browser push and PostHog
@@ -71,7 +75,7 @@ Run typecheck and production build before release:
 
 Do not apply a production migration automatically on every push. Review the SQL, back up D1, check pending migrations, apply to the named production database, deploy compatible code, then smoke-check roles and data. Worker rollback does not undo D1 schema changes. Read [Production releases and D1 migrations](docs/PRODUCTION_RELEASES.md) and [GitHub connection steps](docs/GITHUB_CLOUDFLARE_DEPLOY.md) before a live release.
 
-The intended remote is `M-SAUD/zellink-studio`; the active GitHub account has write access. The owner reports the Cloudflare dashboard setup is complete; this push will confirm whether the production branch triggers Workers Builds. If no build appears, follow the [connection steps](docs/GITHUB_CLOUDFLARE_DEPLOY.md). The temporary manual path is `npm run deploy:core` after migration and release review.
+The canonical remote is `M-SAUD/AgencyOS`. The last push did not trigger a new Worker deployment. In Cloudflare, connect the `zellink-studio` Worker to this repository and `main` under Settings → Builds; see the [connection steps](docs/GITHUB_CLOUDFLARE_DEPLOY.md). The manual path is `npm run deploy:core` after migration and release review.
 
 ## Project layout
 

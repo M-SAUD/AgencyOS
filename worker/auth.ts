@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Actor, AppEnv, GlobalRole } from "./types";
 import { isAdminRole } from "./types";
 import { allowAuthAttempt } from "./auth-attempts";
+import { verifyTurnstile } from "./turnstile";
 import { consumeStaffFactor, encodeAuthenticatorSecret, generateRecoveryCodes, matchAuthenticatorStep, mfaConfigured, sealAuthenticatorSecret, type StaffFactor } from "./mfa";
 import {
   clearSessionCookie,
@@ -51,6 +52,7 @@ const loginSchema = z.object({
   email: z.string().trim().email().max(254),
   password: z.string().min(1).max(256),
   factorCode: z.string().trim().max(32).optional(),
+  turnstileToken: z.string().max(2048).optional(),
 });
 const bootstrapSchema = z.object({
   email: z.string().trim().email().max(254),
@@ -60,6 +62,26 @@ const bootstrapSchema = z.object({
 const changePasswordSchema = z.object({
   currentPassword: z.string().max(256).optional(),
   newPassword: z.string().min(12).max(128),
+});
+
+authRouter.get("/config", (c) =>
+  c.json({
+    turnstileEnabled: c.env.APP_MODE !== "test" && c.env.TURNSTILE_ENABLED === "true",
+    turnstileSiteKey: c.env.APP_MODE === "test" ? "" : c.env.TURNSTILE_SITE_KEY ?? "",
+  }),
+);
+
+authRouter.get("/status", (c) => {
+  const origin = c.req.header("Origin");
+  const allowedOrigin = c.env.MARKETING_SITE_ORIGIN ?? "https://zellinkstudio.com";
+  if (origin && origin !== allowedOrigin) return c.json({ error: "origin_not_allowed" }, 403);
+  c.header("Cache-Control", "no-store");
+  c.header("Vary", "Origin");
+  if (origin) {
+    c.header("Access-Control-Allow-Origin", allowedOrigin);
+    c.header("Access-Control-Allow-Credentials", "true");
+  }
+  return c.json({ authenticated: Boolean(c.get("actor")) });
 });
 
 export async function loadActor(c: Context<AppEnv>, next: Next) {
@@ -79,7 +101,7 @@ export async function loadActor(c: Context<AppEnv>, next: Next) {
 export async function enforcePasswordChange(c: Context<AppEnv>, next: Next) {
   const actor = c.get("actor");
   const path = new URL(c.req.url).pathname;
-  const allowed = ["/api/auth/session", "/api/auth/logout", "/api/auth/change-password", "/api/auth/accept-token", "/api/auth/request-reset"];
+  const allowed = ["/api/auth/session", "/api/auth/config", "/api/auth/status", "/api/auth/logout", "/api/auth/change-password", "/api/auth/accept-token", "/api/auth/request-reset"];
   if (actor?.mustChangePassword && !allowed.includes(path)) {
     return c.json({ error: "password_change_required" }, 403);
   }
@@ -89,6 +111,15 @@ export async function enforcePasswordChange(c: Context<AppEnv>, next: Next) {
 authRouter.post("/login", async (c) => {
   const parsed = loginSchema.safeParse(await c.req.json().catch(() => undefined));
   if (!parsed.success) return c.json({ error: "invalid_credentials" }, 400);
+
+  const turnstile = await verifyTurnstile(
+    c.env,
+    c.req.raw,
+    parsed.data.turnstileToken,
+    "login",
+  );
+  if (turnstile === "unavailable") return c.json({ error: "turnstile_unavailable" }, 503);
+  if (turnstile === "invalid") return c.json({ error: "turnstile_rejected" }, 403);
 
   const email = normalizeEmail(parsed.data.email);
   const bucketHashes = await loginBucketHashes(email, c.req.raw);

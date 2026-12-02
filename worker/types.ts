@@ -26,6 +26,11 @@ export interface Bindings {
   PUSH_VAPID_SUBJECT?: string;
   MFA_ENCRYPTION_KEY?: string;
   ACCOUNT_MAIL_ENCRYPTION_KEY?: string;
+  TURNSTILE_ENABLED?: string;
+  TURNSTILE_SITE_KEY?: string;
+  TURNSTILE_SECRET?: string;
+  TURNSTILE_HOSTNAMES?: string;
+  MARKETING_SITE_ORIGIN?: string;
   EMAIL?: { send(message: { from: string; to: string; subject: string; text: string; attachments?: unknown[] }): Promise<{ messageId: string }> };
 }
 
