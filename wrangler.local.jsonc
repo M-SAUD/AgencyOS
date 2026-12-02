@@ -3,12 +3,16 @@
   "name": "zellink-studio-local",
   "main": "worker/index.ts",
   "compatibility_date": "2026-11-21",
-  "compatibility_flags": ["nodejs_compat"],
-  "dev": { "enable_containers": false },
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "run_worker_first": ["/*"]
+    "run_worker_first": [
+      "/*"
+    ],
+    "not_found_handling": "single-page-application"
   },
   "d1_databases": [
     {
@@ -18,33 +22,35 @@
       "migrations_dir": "migrations"
     }
   ],
-  "r2_buckets": [{ "binding": "FILES", "bucket_name": "zellink-studio-local-files" }],
-  "containers": [
-    { "class_name": "ScannerContainer", "image": "./scanner/Dockerfile", "max_instances": 1, "instance_type": "standard-2" }
+  "r2_buckets": [
+    {
+      "binding": "FILES",
+      "bucket_name": "zellink-studio-local-files"
+    }
   ],
-  "durable_objects": {
-    "bindings": [{ "name": "SCANNER", "class_name": "ScannerContainer" }]
-  },
-  "exports": {
-    "ScannerContainer": { "type": "durable-object", "storage": "sqlite" }
-  },
-  "queues": {
-    "producers": [{ "binding": "FILE_SCANS", "queue": "zellink-studio-local-file-scans" }],
-    "consumers": [
-      {
-        "queue": "zellink-studio-local-file-scans",
-        "max_batch_size": 10,
-        "max_batch_timeout": 5,
-        "max_retries": 5,
-        "dead_letter_queue": "zellink-studio-local-file-scans-dlq"
-      },
-      { "queue": "zellink-studio-local-file-scans-dlq", "max_batch_size": 10 }
+  "triggers": {
+    "crons": [
+      "*/1 * * * *"
     ]
   },
-  "triggers": { "crons": ["*/1 * * * *"] },
   "vars": {
     "APP_MODE": "development",
-    "MAX_UPLOAD_BYTES": "20971520"
+    "MAX_UPLOAD_BYTES": "20971520",
+    "MAX_FILES_PER_RECORD": "10",
+    "APP_URL": "http://127.0.0.1:5173",
+    "FILE_UPLOADS_ENABLED": "true"
   },
-  "observability": { "enabled": true }
+  "observability": {
+    "enabled": true,
+    "redact_query_string": true,
+    "issues": {
+      "enabled": true
+    },
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "invocation_logs": false,
+      "persist": true
+    }
+  }
 }

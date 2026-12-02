@@ -1,6 +1,9 @@
 import { Hono, type Context, type Next } from "hono";
 import { z } from "zod";
 import type { Actor, AppEnv, GlobalRole } from "./types";
+import { isAdminRole } from "./types";
+import { allowAuthAttempt } from "./auth-attempts";
+import { consumeStaffFactor, encodeAuthenticatorSecret, generateRecoveryCodes, matchAuthenticatorStep, mfaConfigured, sealAuthenticatorSecret, type StaffFactor } from "./mfa";
 import {
   clearSessionCookie,
   constantTimeEqual,
@@ -18,7 +21,7 @@ import {
 
 const authRouter = new Hono<AppEnv>();
 const SESSION_SQL = `
-  SELECT s.id AS session_id, s.token_hash, u.id, u.email, u.display_name, u.global_role, u.must_change_password
+  SELECT s.id AS session_id, s.token_hash, u.id, u.email, u.display_name, u.global_role, u.must_change_password, u.job_title, u.avatar_key
   FROM auth_sessions s
   JOIN app_users u ON u.id = s.user_id
   WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
@@ -33,6 +36,8 @@ interface SessionRow {
   display_name: string;
   global_role: GlobalRole;
   must_change_password: number;
+  job_title?: string;
+  avatar_key?: string | null;
 }
 
 interface CredentialRow extends SessionRow {
@@ -45,6 +50,7 @@ interface CredentialRow extends SessionRow {
 const loginSchema = z.object({
   email: z.string().trim().email().max(254),
   password: z.string().min(1).max(256),
+  factorCode: z.string().trim().max(32).optional(),
 });
 const bootstrapSchema = z.object({
   email: z.string().trim().email().max(254),
@@ -73,7 +79,7 @@ export async function loadActor(c: Context<AppEnv>, next: Next) {
 export async function enforcePasswordChange(c: Context<AppEnv>, next: Next) {
   const actor = c.get("actor");
   const path = new URL(c.req.url).pathname;
-  const allowed = ["/api/auth/session", "/api/auth/logout", "/api/auth/change-password"];
+  const allowed = ["/api/auth/session", "/api/auth/logout", "/api/auth/change-password", "/api/auth/accept-token", "/api/auth/request-reset"];
   if (actor?.mustChangePassword && !allowed.includes(path)) {
     return c.json({ error: "password_change_required" }, 403);
   }
@@ -89,7 +95,7 @@ authRouter.post("/login", async (c) => {
   if (await isRateLimited(c.env.DB, bucketHashes)) return c.json({ error: "invalid_credentials" }, 429);
 
   const row = await c.env.DB.prepare(`
-    SELECT u.id, u.email, u.display_name, u.global_role, u.must_change_password, u.disabled_at,
+    SELECT u.id, u.email, u.display_name, u.global_role, u.must_change_password, u.job_title, u.avatar_key, u.disabled_at,
            p.password_hash, p.password_salt, p.iterations
     FROM app_users u JOIN password_credentials p ON p.user_id = u.id
     WHERE u.email = ? COLLATE NOCASE
@@ -104,13 +110,26 @@ authRouter.post("/login", async (c) => {
     return c.json({ error: "invalid_credentials" }, 401);
   }
 
+  const factor = await activeStaffFactor(c.env.DB, row.id);
+  if (factor) {
+    if (!parsed.data.factorCode) return c.json({ error: "mfa_required" }, 401);
+    if (!(await allowAuthAttempt(c.env, "mfa-login", row.id, 10)))
+      return c.json({ error: "mfa_rate_limited" }, 429);
+    if (!(await consumeStaffFactor(c.env, row.id, factor, parsed.data.factorCode)))
+      return c.json({ error: "invalid_mfa_code" }, 401);
+  }
+
   const rawToken = randomToken();
   const tokenHash = await sha256(rawToken);
   const sessionId = newId();
-  await c.env.DB.prepare(`
+  const session = await c.env.DB.prepare(`
     INSERT INTO auth_sessions (id, user_id, token_hash, expires_at)
-    VALUES (?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+12 hours'))
-  `).bind(sessionId, row.id, tokenHash).run();
+    SELECT ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+12 hours')
+    WHERE EXISTS(SELECT 1 FROM password_credentials p JOIN app_users u ON p.user_id=u.id
+      WHERE p.user_id=? AND p.password_hash=? AND u.disabled_at IS NULL)
+    AND (SELECT generation FROM staff_mfa WHERE user_id=? AND verified_at IS NOT NULL AND ${staffMfaEnabled}) IS ?
+  `).bind(sessionId, row.id, tokenHash, row.id, row.password_hash, row.id, factor?.generation ?? null).run();
+  if (session.meta.changes !== 1) return c.json({ error: "sign_in_state_changed" }, 409);
   await c.env.DB.prepare(`
     UPDATE auth_rate_limit_buckets SET failures = 0, blocked_until = NULL,
       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
@@ -201,6 +220,186 @@ authRouter.get("/session", async (c) => {
   return c.json({ authenticated: true, actor, organizations });
 });
 
+authRouter.get("/sessions", async (c) => {
+  const actor = c.get("actor");
+  if (!actor) return c.json({ error: "unauthorized" }, 401);
+  const rows = await c.env.DB.prepare(`
+    SELECT id, created_at, expires_at FROM auth_sessions
+    WHERE user_id=? AND revoked_at IS NULL AND expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')
+    ORDER BY created_at DESC
+  `).bind(actor.id).all<{id: string; created_at: string; expires_at: string}>();
+  return c.json({ sessions: rows.results.map((row) => ({ ...row, current: row.id === c.get("sessionId") })) });
+});
+
+const staffMfaEnabled = "EXISTS(SELECT 1 FROM staff_mfa_policy WHERE id=1 AND enabled=1)";
+const readMfaPolicy = (db: D1Database) => db.prepare("SELECT enabled,version FROM staff_mfa_policy WHERE id=1")
+  .first<{ enabled: number; version: number }>();
+const activeStaffFactor = (db: D1Database, userId: string) => db.prepare(
+  `SELECT generation,sealed_secret FROM staff_mfa WHERE user_id=? AND verified_at IS NOT NULL AND ${staffMfaEnabled}`,
+).bind(userId).first<StaffFactor>();
+
+authRouter.get("/mfa-policy", async (c) => {
+  const actor = c.get("actor");
+  if (!actor) return c.json({ error: "unauthorized" }, 401);
+  if (!isAdminRole(actor.globalRole)) return c.json({ error: "forbidden" }, 403);
+  const policy = await readMfaPolicy(c.env.DB);
+  return c.json({ enabled: policy?.enabled === 1, version: policy?.version, configured: mfaConfigured(c.env) });
+});
+
+authRouter.put("/mfa-policy", async (c) => {
+  const actor = c.get("actor");
+  const session = c.get("sessionId");
+  if (!actor || !session) return c.json({ error: "unauthorized" }, 401);
+  if (!isAdminRole(actor.globalRole)) return c.json({ error: "forbidden" }, 403);
+  const input = z.object({ enabled: z.boolean(), expectedVersion: z.number().int().positive(), password: z.string().min(1).max(256) })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!input.success) return c.json({ error: "invalid_mfa_policy" }, 400);
+  if (input.data.enabled && !mfaConfigured(c.env)) return c.json({ error: "mfa_setup_unavailable" }, 503);
+  if (!(await allowAuthAttempt(c.env, "mfa-policy", actor.id, 10))) return c.json({ error: "mfa_rate_limited" }, 429);
+  const credential = await c.env.DB.prepare("SELECT password_hash,password_salt,iterations FROM password_credentials WHERE user_id=?")
+    .bind(actor.id).first<Pick<CredentialRow, "password_hash" | "password_salt" | "iterations">>();
+  if (!credential || !(await verifyPassword(input.data.password, credential.password_salt, credential.password_hash, credential.iterations)))
+    return c.json({ error: "current_password_invalid" }, 401);
+  const enabled = input.data.enabled ? 1 : 0;
+  const [updated, , currentSession] = await c.env.DB.batch([
+    c.env.DB.prepare(`UPDATE staff_mfa_policy SET enabled=?,version=version+1
+      WHERE id=1 AND version=? AND EXISTS(SELECT 1 FROM auth_sessions s
+        JOIN app_users u ON u.id=s.user_id JOIN password_credentials p ON p.user_id=u.id
+        WHERE s.id=? AND u.id=? AND s.revoked_at IS NULL AND s.expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')
+          AND u.disabled_at IS NULL AND u.global_role IN ('admin','super_admin') AND p.password_hash=?)
+      RETURNING version`).bind(enabled, input.data.expectedVersion, session, actor.id, credential.password_hash),
+    c.env.DB.prepare(`INSERT INTO audit_events(id,actor_user_id,action,subject_type,subject_id,after_json)
+      SELECT ?,?,'staff_mfa_policy_updated','studio_settings','staff_mfa',json_object('enabled',?) WHERE changes()=1`)
+      .bind(newId(), actor.id, enabled),
+    c.env.DB.prepare("SELECT 1 FROM auth_sessions WHERE id=? AND revoked_at IS NULL").bind(session),
+  ]);
+  if (!updated?.results.length) return c.json({ error: "mfa_state_changed" }, 409);
+  return c.json({ enabled: input.data.enabled, version: input.data.expectedVersion + 1, signInAgain: !currentSession?.results.length });
+});
+
+authRouter.get("/mfa", async (c) => {
+  const actor = c.get("actor");
+  if (!actor) return c.json({ error: "unauthorized" }, 401);
+  if (actor.globalRole === "client") return c.json({ error: "forbidden" }, 403);
+  const enabled = (await readMfaPolicy(c.env.DB))?.enabled === 1;
+  const factor = await activeStaffFactor(c.env.DB, actor.id);
+  return c.json({ enabled, available: enabled && mfaConfigured(c.env), enrolled: Boolean(factor) });
+});
+
+authRouter.post("/mfa/enroll", async (c) => {
+  const actor = c.get("actor");
+  const session = c.get("sessionId");
+  if (!actor || !session) return c.json({ error: "unauthorized" }, 401);
+  if (actor.globalRole === "client") return c.json({ error: "forbidden" }, 403);
+  if ((await readMfaPolicy(c.env.DB))?.enabled !== 1) return c.json({ error: "mfa_disabled_by_studio" }, 403);
+  if (!mfaConfigured(c.env)) return c.json({ error: "mfa_setup_unavailable" }, 503);
+  const parsed = z.object({ password: z.string().min(1).max(256) }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "invalid_credentials" }, 400);
+  if (!(await allowAuthAttempt(c.env, "mfa-enroll", actor.id, 10)))
+    return c.json({ error: "mfa_rate_limited" }, 429);
+  const credential = await c.env.DB.prepare("SELECT password_hash,password_salt,iterations FROM password_credentials WHERE user_id=?")
+    .bind(actor.id).first<Pick<CredentialRow, "password_hash" | "password_salt" | "iterations">>();
+  if (!credential || !(await verifyPassword(parsed.data.password, credential.password_salt, credential.password_hash, credential.iterations)))
+    return c.json({ error: "current_password_invalid" }, 401);
+  const secret = crypto.getRandomValues(new Uint8Array(20));
+  const result = await c.env.DB.prepare(`
+    INSERT INTO staff_mfa(user_id,generation,sealed_secret,enrollment_session,enrollment_expires_at)
+    SELECT ?,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now','+10 minutes')
+    WHERE ${staffMfaEnabled} AND EXISTS(SELECT 1 FROM auth_sessions WHERE id=? AND revoked_at IS NULL)
+    ON CONFLICT(user_id) DO UPDATE SET generation=excluded.generation,sealed_secret=excluded.sealed_secret,
+      enrollment_session=excluded.enrollment_session,enrollment_expires_at=excluded.enrollment_expires_at
+    WHERE staff_mfa.verified_at IS NULL
+  `).bind(actor.id, newId(), await sealAuthenticatorSecret(c.env, actor.id, secret), session, session).run();
+  if (result.meta.changes !== 1) return c.json({ error: "mfa_state_changed" }, 409);
+  return c.json({ secret: encodeAuthenticatorSecret(secret) });
+});
+
+authRouter.post("/mfa/verify", async (c) => {
+  const actor = c.get("actor");
+  const session = c.get("sessionId");
+  if (!actor || !session) return c.json({ error: "unauthorized" }, 401);
+  if (actor.globalRole === "client") return c.json({ error: "forbidden" }, 403);
+  if ((await readMfaPolicy(c.env.DB))?.enabled !== 1) return c.json({ error: "mfa_disabled_by_studio" }, 403);
+  if (!mfaConfigured(c.env)) return c.json({ error: "mfa_setup_unavailable" }, 503);
+  const parsed = z.object({ code: z.string().trim().regex(/^\d{6}$/) }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "invalid_mfa_code" }, 400);
+  if (!(await allowAuthAttempt(c.env, "mfa-verify", actor.id, 10)))
+    return c.json({ error: "mfa_rate_limited" }, 429);
+  const pending = await c.env.DB.prepare(`
+    SELECT generation,sealed_secret FROM staff_mfa WHERE user_id=? AND enrollment_session=? AND verified_at IS NULL
+      AND enrollment_expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')
+  `).bind(actor.id, session).first<StaffFactor>();
+  if (!pending) return c.json({ error: "mfa_enrollment_expired" }, 409);
+  const step = await matchAuthenticatorStep(c.env, actor.id, pending, parsed.data.code);
+  if (step === null) return c.json({ error: "invalid_mfa_code" }, 401);
+  const { codes, hashes } = await generateRecoveryCodes();
+  const activation = newId();
+  const [result] = await c.env.DB.batch([
+    c.env.DB.prepare(`
+      UPDATE staff_mfa SET generation=?,verified_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),last_step=?
+      WHERE user_id=? AND generation=? AND verified_at IS NULL AND enrollment_session=?
+        AND ${staffMfaEnabled}
+        AND enrollment_expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')
+        AND EXISTS(SELECT 1 FROM auth_sessions WHERE id=? AND revoked_at IS NULL AND expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    `).bind(activation, step, actor.id, pending.generation, session, session),
+    ...hashes.map((hash) => c.env.DB.prepare(`
+      INSERT INTO staff_mfa_recovery_codes(user_id,code_hash)
+      SELECT ?,? WHERE EXISTS(SELECT 1 FROM staff_mfa WHERE user_id=? AND generation=?)
+    `).bind(actor.id, hash, actor.id, activation)),
+    c.env.DB.prepare(`
+      UPDATE auth_sessions SET revoked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+      WHERE user_id=? AND id<>? AND revoked_at IS NULL
+        AND EXISTS(SELECT 1 FROM staff_mfa WHERE user_id=? AND generation=?)
+    `).bind(actor.id, session, actor.id, activation),
+    c.env.DB.prepare(`
+      INSERT INTO audit_events(id,actor_user_id,action,subject_type,subject_id)
+      SELECT ?,?,'staff_mfa_enrolled','user',? WHERE EXISTS(SELECT 1 FROM staff_mfa WHERE user_id=? AND generation=?)
+    `).bind(newId(), actor.id, actor.id, actor.id, activation),
+  ]);
+  if (result?.meta.changes !== 1) return c.json({ error: "mfa_state_changed" }, 409);
+  return c.json({ codes });
+});
+
+authRouter.delete("/mfa", async (c) => {
+  const actor = c.get("actor");
+  const session = c.get("sessionId");
+  if (!actor || !session) return c.json({ error: "unauthorized" }, 401);
+  if (actor.globalRole === "client") return c.json({ error: "forbidden" }, 403);
+  const parsed = z.object({ password: z.string().min(1).max(256), code: z.string().trim().min(1).max(32) })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "invalid_credentials" }, 400);
+  if (!(await allowAuthAttempt(c.env, "mfa-disable", actor.id, 10)))
+    return c.json({ error: "mfa_rate_limited" }, 429);
+  const credential = await c.env.DB.prepare("SELECT password_hash,password_salt,iterations FROM password_credentials WHERE user_id=?")
+    .bind(actor.id).first<Pick<CredentialRow, "password_hash" | "password_salt" | "iterations">>();
+  if (!credential || !(await verifyPassword(parsed.data.password, credential.password_salt, credential.password_hash, credential.iterations)))
+    return c.json({ error: "current_password_invalid" }, 401);
+  const factor = await activeStaffFactor(c.env.DB, actor.id);
+  if (!factor || !(await consumeStaffFactor(c.env, actor.id, factor, parsed.data.code)))
+    return c.json({ error: "invalid_mfa_code" }, 401);
+  const result = await c.env.DB.prepare(`
+    DELETE FROM staff_mfa WHERE user_id=? AND generation=? AND verified_at IS NOT NULL
+      AND EXISTS(SELECT 1 FROM password_credentials WHERE user_id=? AND password_hash=?)
+      AND EXISTS(SELECT 1 FROM auth_sessions WHERE id=? AND revoked_at IS NULL AND expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    RETURNING user_id
+  `).bind(actor.id, factor.generation, actor.id, credential.password_hash, session).first();
+  if (!result) return c.json({ error: "mfa_state_changed" }, 409);
+  c.header("Set-Cookie", clearSessionCookie(c.env.APP_MODE));
+  return c.json({ ok: true });
+});
+
+authRouter.delete("/sessions/:id", async (c) => {
+  const actor = c.get("actor");
+  const id = c.req.param("id");
+  if (!actor) return c.json({ error: "unauthorized" }, 401);
+  if (id === c.get("sessionId")) return c.json({ error: "sign_out_current_session_instead" }, 409);
+  const result = await c.env.DB.prepare(`
+    UPDATE auth_sessions SET revoked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+    WHERE id=? AND user_id=? AND revoked_at IS NULL AND expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')
+  `).bind(id, actor.id).run();
+  return result.meta.changes ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404);
+});
+
 authRouter.post("/logout", async (c) => {
   const token = readCookie(c.req.raw, sessionCookieName(c.env.APP_MODE));
   if (token) {
@@ -252,11 +451,13 @@ export function routeAuth(app: Hono<AppEnv>): void {
   app.route("/api/auth", authRouter);
 }
 
-function actorFromRow(row: Pick<SessionRow, "id" | "email" | "display_name" | "global_role" | "must_change_password">): Actor {
+function actorFromRow(row: Pick<SessionRow, "id" | "email" | "display_name" | "global_role" | "must_change_password" | "job_title" | "avatar_key">): Actor {
   return {
     id: row.id,
     email: row.email,
     displayName: row.display_name,
+    jobTitle: row.job_title ?? "",
+    avatarUrl: row.avatar_key ? `/api/avatars/${row.id}` : null,
     globalRole: row.global_role,
     mustChangePassword: row.must_change_password === 1,
   };

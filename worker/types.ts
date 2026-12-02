@@ -6,34 +6,27 @@ export interface Actor {
   displayName: string;
   globalRole: GlobalRole;
   mustChangePassword: boolean;
+  jobTitle?: string;
+  avatarUrl?: string | null;
 }
-
-export interface RequestFileScanMessage {
-  idempotencyKey: string;
-  organizationId: string;
-  fileVersionId: string;
-  assetType?: "request";
-}
-
-export interface OnboardingFileScanMessage {
-  idempotencyKey: string;
-  organizationId: string;
-  onboardingAssetId: string;
-  assetType: "onboarding";
-}
-
-export type FileScanMessage = RequestFileScanMessage | OnboardingFileScanMessage;
 
 export interface Bindings {
   DB: D1Database;
   FILES: R2Bucket;
-  FILE_SCANS: Queue<FileScanMessage>;
   ASSETS: Fetcher;
   APP_MODE: string;
   MAX_UPLOAD_BYTES: string;
+  MAX_FILES_PER_RECORD?: string;
   FILE_UPLOADS_ENABLED?: string;
   BOOTSTRAP_SECRET?: string;
-  SCANNER?: DurableObjectNamespace;
+  APP_URL?: string;
+  EMAIL_FROM?: string;
+  SLACK_BOT_TOKEN?: string;
+  PUSH_VAPID_JWK?: string;
+  PUSH_VAPID_SUBJECT?: string;
+  MFA_ENCRYPTION_KEY?: string;
+  ACCOUNT_MAIL_ENCRYPTION_KEY?: string;
+  EMAIL?: { send(message: { from: string; to: string; subject: string; text: string; attachments?: unknown[] }): Promise<{ messageId: string }> };
 }
 
 export interface Variables {

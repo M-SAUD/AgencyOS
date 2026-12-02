@@ -20,6 +20,11 @@ VALUES
 INSERT OR IGNORE INTO pm_assignments (id, organization_id, pm_user_id, assignment_role, assigned_by, reason)
 VALUES ('demo-pm-assignment', 'demo-morrow-goods', 'demo-pm', 'primary', 'demo-admin', 'Synthetic demo setup');
 
+INSERT OR IGNORE INTO studio_teams (id, name, pm_user_id, version, mutation_token, created_by)
+VALUES ('demo-team-design', 'Demo production team', 'demo-pm', 1, 'demo-team-design-v1', 'demo-admin');
+INSERT OR IGNORE INTO studio_team_members (team_id, specialist_user_id, added_by)
+VALUES ('demo-team-design', 'demo-specialist', 'demo-admin');
+
 INSERT OR IGNORE INTO organization_entitlements
   (organization_id, plan_id, extra_lanes, billing_period, subscription_state, recorded_by, reason)
 VALUES ('demo-morrow-goods', 'growth', 0, NULL, 'active', 'demo-admin', 'Synthetic demo capacity; plan price is intentionally unset');

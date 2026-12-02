@@ -1,4 +1,5 @@
-import { CircleHelp, LogOut, MessageCircle, X, type LucideIcon } from "lucide-react";
+﻿import { Link } from "react-router-dom";
+import { CircleHelp, LogOut, X, type LucideIcon } from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
@@ -11,130 +12,136 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   useSidebar,
-} from "@/components/ui/sidebar";
-
+} from "./ui/sidebar";
 export type StudioNavigationItem = {
   id: string;
   label: string;
   icon: LucideIcon;
   badge?: string;
+  href?: string;
 };
-
-type StudioSidebarProps = {
+type Props = {
   navigation: StudioNavigationItem[];
   activeView: string;
-  inboxBadge?: string;
   organizations: { id: string; name: string }[];
   selectedOrganizationId: string;
   showOrganizationPicker: boolean;
   actorName: string;
   actorInitials: string;
   actorRole: string;
+  avatarUrl?: string | null;
   onSelectView: (view: string) => void;
-  onSelectOrganization: (organizationId: string) => void;
+  onSelectOrganization: (id: string) => void;
   onOpenReleaseNotes: () => void;
   onSignOut: () => void;
 };
-
-export function StudioSidebar({
-  navigation,
-  activeView,
-  inboxBadge,
-  organizations,
-  selectedOrganizationId,
-  showOrganizationPicker,
-  actorName,
-  actorInitials,
-  actorRole,
-  onSelectView,
-  onSelectOrganization,
-  onOpenReleaseNotes,
-  onSignOut,
-}: StudioSidebarProps) {
+const groupFor = (id: string) =>
+  ["agreements", "invoices", "products"].includes(id)
+    ? "Billing"
+    : [
+          "reports",
+          "automation",
+          "templates",
+          "settings",
+          "company",
+          "profile",
+          "studio-teams",
+        ].includes(id)
+      ? "Manage"
+      : "Workspace";
+export function StudioSidebar(p: Props) {
   const { isMobile, setOpenMobile } = useSidebar();
-  const selectView = (view: string) => {
-    onSelectView(view);
-    if (isMobile) setOpenMobile(false);
-  };
-
   return (
     <Sidebar collapsible="offcanvas" className="studio-sidebar">
       <SidebarHeader className="studio-sidebar-header">
-        <div className="studio-sidebar-brand">
-          <span className="brand-mark">Z</span>
-          <div><strong>Zellink</strong><small>Studio</small></div>
-          <button className="studio-sidebar-close" type="button" onClick={() => setOpenMobile(false)} aria-label="Close navigation">
+        <div className="studio-sidebar-brand brand-lockup">
+          <img src="/zellink-logo.png" alt="" />
+          <strong>
+            Zellink<span>Studio</span>
+          </strong>
+          <button
+            className="studio-sidebar-close"
+            type="button"
+            onClick={() => setOpenMobile(false)}
+            aria-label="Close navigation"
+          >
             <X size={18} />
           </button>
         </div>
       </SidebarHeader>
-
       <SidebarContent className="studio-sidebar-content">
-        <SidebarGroup className="studio-sidebar-group">
-          <SidebarGroupLabel>Workspace</SidebarGroupLabel>
-          <nav aria-label="Main navigation">
-            <SidebarMenu>
-              {navigation.map((item) => (
-                <SidebarMenuItem key={item.id}>
-                  <SidebarMenuButton
-                    type="button"
-                    isActive={activeView === item.id}
-                    aria-current={activeView === item.id ? "page" : undefined}
-                    className="studio-nav-button"
-                    onClick={() => selectView(item.id)}
-                  >
-                    <item.icon size={17} strokeWidth={1.7} />
-                    <span>{item.label}</span>
-                  </SidebarMenuButton>
-                  {item.badge && <SidebarMenuBadge className="studio-nav-badge">{item.badge}</SidebarMenuBadge>}
-                </SidebarMenuItem>
-              ))}
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  type="button"
-                  isActive={activeView === "inbox"}
-                  aria-current={activeView === "inbox" ? "page" : undefined}
-                  className="studio-nav-button"
-                  onClick={() => selectView("inbox")}
-                >
-                  <MessageCircle size={17} strokeWidth={1.7} />
-                  <span>Inbox</span>
-                </SidebarMenuButton>
-                {inboxBadge && <SidebarMenuBadge className="studio-nav-badge">{inboxBadge}</SidebarMenuBadge>}
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </nav>
-        </SidebarGroup>
-
-        {showOrganizationPicker && organizations.length > 0 && (
+        {p.showOrganizationPicker && p.organizations.length > 0 && (
           <div className="studio-sidebar-org">
-            <label htmlFor="org-picker">Client</label>
+            <label htmlFor="org-picker">Client workspace</label>
             <select
               id="org-picker"
-              value={selectedOrganizationId}
-              onChange={(event) => onSelectOrganization(event.target.value)}
-              aria-label="Select client organization"
+              value={p.selectedOrganizationId}
+              onChange={(e) => p.onSelectOrganization(e.target.value)}
             >
-              {organizations.map((organization) => (
-                <option key={organization.id} value={organization.id}>{organization.name}</option>
+              {p.organizations.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.name}
+                </option>
               ))}
             </select>
           </div>
         )}
+        {["Workspace", "Billing", "Manage"].map((group) => {
+          const items = p.navigation.filter((i) => groupFor(i.id) === group);
+          return items.length ? (
+            <SidebarGroup className="studio-sidebar-group" key={group}>
+              <SidebarGroupLabel>{group}</SidebarGroupLabel>
+              <nav aria-label={`${group} navigation`}>
+                <SidebarMenu>
+                  {items.map((i) => (
+                    <SidebarMenuItem key={i.id}>
+                      <SidebarMenuButton
+                        asChild
+                        isActive={p.activeView === i.id}
+                        className="studio-nav-button"
+                      >
+                        <Link
+                          to={i.href ?? `/app/${i.id}`}
+                          aria-current={
+                            p.activeView === i.id ? "page" : undefined
+                          }
+                          onClick={() => {
+                            if (isMobile) setOpenMobile(false);
+                          }}
+                        >
+                          <i.icon size={17} strokeWidth={1.7} />
+                          <span>{i.label}</span>
+                        </Link>
+                      </SidebarMenuButton>
+                      {i.badge && (
+                        <SidebarMenuBadge>{i.badge}</SidebarMenuBadge>
+                      )}
+                    </SidebarMenuItem>
+                  ))}
+                </SidebarMenu>
+              </nav>
+            </SidebarGroup>
+          ) : null;
+        })}
       </SidebarContent>
-
       <SidebarFooter className="studio-sidebar-footer">
-        <button className="studio-footer-action" type="button" onClick={onOpenReleaseNotes}>
-          <CircleHelp size={17} strokeWidth={1.7} />
-          <span>Release notes</span>
+        <button className="studio-footer-action" onClick={p.onOpenReleaseNotes}>
+          <CircleHelp size={17} />
+          <span>Workspace help</span>
         </button>
         <div className="studio-profile-card">
-          <span className="avatar">{actorInitials}</span>
-          <div className="studio-profile-copy">
-            <strong>{actorName}</strong>
-            <small>{actorRole}</small>
-          </div>
-          <button className="studio-signout" type="button" onClick={onSignOut} aria-label="Sign out">
+          <Link to="/app/profile" className="avatar" aria-label="My profile">
+            {p.avatarUrl ? <img src={p.avatarUrl} alt="" /> : p.actorInitials}
+          </Link>
+          <Link to="/app/profile" className="studio-profile-copy">
+            <strong>{p.actorName}</strong>
+            <small>{p.actorRole}</small>
+          </Link>
+          <button
+            className="studio-signout"
+            onClick={p.onSignOut}
+            aria-label="Sign out"
+          >
             <LogOut size={16} />
           </button>
         </div>

@@ -1,3 +1,4 @@
+import { issueAccountToken } from "./studio";
 import { Hono } from "hono";
 import { z } from "zod";
 import { hashPassword, newId, normalizeEmail, randomPassword } from "./security";
@@ -30,7 +31,7 @@ const userAccessSchema = z.object({ disabled: z.boolean(), reason: z.string().tr
 const backupEndSchema = z.object({ reason: z.string().trim().min(3).max(500) });
 const resetPasswordSchema = z.object({ reason: z.string().trim().min(3).max(500) });
 const pmAssignmentSchema = z.object({
-  pmUserId: z.string().uuid(),
+  pmUserId: z.string().min(1).max(100),
   assignmentRole: z.enum(["primary", "backup"]),
   reason: z.string().trim().min(3).max(500),
 });
@@ -55,6 +56,15 @@ const workflowSchema = z.object({
     }
   }
 });
+const teamRosterSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  pmUserId: z.string().min(1).max(100),
+  specialistIds: z.array(z.string().min(1).max(100)).min(1).max(100)
+    .refine((ids) => new Set(ids).size === ids.length, "Specialists must be unique."),
+  reason: z.string().trim().min(3).max(500),
+});
+const teamUpdateSchema = teamRosterSchema.extend({ expectedVersion: z.number().int().positive() });
+const teamArchiveSchema = z.object({ expectedVersion: z.number().int().positive(), reason: z.string().trim().min(3).max(500) });
 
 router.get("/api/admin/users", async (c) => {
   const actor = c.get("actor");
@@ -68,6 +78,139 @@ router.get("/api/admin/users", async (c) => {
       .bind(role).all()
     : await c.env.DB.prepare(`SELECT id, email, display_name, global_role, disabled_at, created_at FROM app_users ORDER BY global_role, display_name`).all();
   return c.json({ users: result.results });
+});
+
+router.get("/api/studio-teams", async (c) => {
+  const actor = c.get("actor");
+  if (!actor) return c.json({ error: "unauthorized" }, 401);
+  if (!isAdmin(actor) && actor.globalRole !== "pm") return c.json({ error: "forbidden" }, 403);
+  const teams = await c.env.DB.prepare(`SELECT t.id, t.name, t.pm_user_id, t.version, t.archived_at,
+      pm.display_name AS pm_name, ${isAdmin(actor) ? "pm.email AS pm_email" : "NULL AS pm_email"}
+    FROM studio_teams t JOIN app_users pm ON pm.id=t.pm_user_id
+    WHERE ${isAdmin(actor) ? "1=1" : "t.pm_user_id=? AND t.archived_at IS NULL"}
+    ORDER BY t.archived_at IS NOT NULL, t.name COLLATE NOCASE`)
+    .bind(...(isAdmin(actor) ? [] : [actor.id])).all<{
+      id: string; name: string; pm_user_id: string; version: number; archived_at: string | null; pm_name: string; pm_email: string | null;
+    }>();
+  const listed = [];
+  for (const team of teams.results) {
+    const members = await c.env.DB.prepare(`SELECT u.id, u.display_name, u.global_role,
+        CASE WHEN u.disabled_at IS NULL THEN 0 ELSE 1 END AS disabled
+      FROM studio_team_members m JOIN app_users u ON u.id=m.specialist_user_id
+      WHERE m.team_id=? ORDER BY u.display_name COLLATE NOCASE`).bind(team.id).all<{
+        id: string; display_name: string; global_role: string; disabled: number;
+      }>();
+    listed.push({ ...team, members: members.results });
+  }
+  if (!isAdmin(actor)) return c.json({ teams: listed });
+  const staff = await c.env.DB.prepare(`SELECT id, email, display_name, global_role, disabled_at
+    FROM app_users WHERE global_role IN ('pm','specialist') ORDER BY global_role, display_name COLLATE NOCASE`).all();
+  return c.json({ teams: listed, staff: staff.results });
+});
+
+router.post("/api/admin/studio-teams", async (c) => {
+  const actor = c.get("actor");
+  if (!actor) return c.json({ error: "unauthorized" }, 401);
+  if (!isAdmin(actor)) return c.json({ error: "forbidden" }, 403);
+  const parsed = teamRosterSchema.safeParse(await c.req.json().catch(() => undefined));
+  if (!parsed.success) return c.json({ error: "invalid_studio_team", details: parsed.error.flatten() }, 400);
+  const d = parsed.data;
+  const valid = await validateTeamRoster(c.env.DB, d.pmUserId, d.specialistIds);
+  if (!valid) return c.json({ error: "team_members_must_be_active_staff" }, 400);
+  const id = newId();
+  const token = newId();
+  const statements = [c.env.DB.prepare(`INSERT INTO studio_teams
+    (id,name,pm_user_id,version,mutation_token,created_by) VALUES (?,?,?,1,?,?)`)
+    .bind(id, d.name, d.pmUserId, token, actor.id)];
+  for (const specialistId of d.specialistIds) statements.push(c.env.DB.prepare(`INSERT INTO studio_team_members
+    (team_id,specialist_user_id,added_by) VALUES (?,?,?)`).bind(id, specialistId, actor.id));
+  statements.push(c.env.DB.prepare(`INSERT INTO audit_events
+    (id,actor_user_id,action,subject_type,subject_id,reason,after_json)
+    VALUES (?,?,'studio_team_created','studio_team',?,?,?)`)
+    .bind(newId(), actor.id, id, d.reason, JSON.stringify({ name: d.name, pmUserId: d.pmUserId, specialistIds: d.specialistIds })));
+  try { await c.env.DB.batch(statements); }
+  catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    return c.json({ error: message.includes("UNIQUE") ? "studio_team_name_exists" : "studio_team_create_conflict" }, 409);
+  }
+  return c.json({ team: { id, name: d.name, pm_user_id: d.pmUserId, version: 1, archived_at: null } }, 201);
+});
+
+router.put("/api/admin/studio-teams/:teamId", async (c) => {
+  const actor = c.get("actor");
+  if (!actor) return c.json({ error: "unauthorized" }, 401);
+  if (!isAdmin(actor)) return c.json({ error: "forbidden" }, 403);
+  const parsed = teamUpdateSchema.safeParse(await c.req.json().catch(() => undefined));
+  if (!parsed.success) return c.json({ error: "invalid_studio_team", details: parsed.error.flatten() }, 400);
+  const d = parsed.data;
+  const teamId = c.req.param("teamId");
+  const valid = await validateTeamRoster(c.env.DB, d.pmUserId, d.specialistIds);
+  if (!valid) return c.json({ error: "team_members_must_be_active_staff" }, 400);
+  const previous = await c.env.DB.prepare(`SELECT name, pm_user_id, version FROM studio_teams
+    WHERE id=? AND archived_at IS NULL`).bind(teamId).first<{
+      name: string; pm_user_id: string; version: number;
+    }>();
+  if (!previous || previous.version !== d.expectedVersion)
+    return c.json({ error: "studio_team_changed_or_archived" }, 409);
+  const previousMembers = await c.env.DB.prepare(`SELECT specialist_user_id FROM studio_team_members
+    WHERE team_id=? ORDER BY specialist_user_id`).bind(teamId).all<{ specialist_user_id: string }>();
+  const beforeJson = JSON.stringify({
+    version: previous.version,
+    name: previous.name,
+    pmUserId: previous.pm_user_id,
+    specialistIds: previousMembers.results.map((member) => member.specialist_user_id),
+  });
+  const afterJson = JSON.stringify({
+    version: d.expectedVersion + 1,
+    name: d.name,
+    pmUserId: d.pmUserId,
+    specialistIds: d.specialistIds,
+  });
+  const token = newId();
+  const statements = [c.env.DB.prepare(`UPDATE studio_teams SET name=?,pm_user_id=?,version=version+1,
+      mutation_token=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+    WHERE id=? AND version=? AND archived_at IS NULL`)
+    .bind(d.name, d.pmUserId, token, teamId, d.expectedVersion),
+    c.env.DB.prepare(`DELETE FROM studio_team_members WHERE team_id=? AND EXISTS
+      (SELECT 1 FROM studio_teams WHERE id=? AND mutation_token=?)`).bind(teamId, teamId, token)];
+  for (const specialistId of d.specialistIds) statements.push(c.env.DB.prepare(`INSERT INTO studio_team_members
+    (team_id,specialist_user_id,added_by) SELECT ?,?,? WHERE EXISTS
+      (SELECT 1 FROM studio_teams WHERE id=? AND mutation_token=?)`)
+    .bind(teamId, specialistId, actor.id, teamId, token));
+  statements.push(c.env.DB.prepare(`INSERT INTO audit_events
+    (id,actor_user_id,action,subject_type,subject_id,reason,before_json,after_json)
+    SELECT ?,?,'studio_team_updated','studio_team',?,?,?,?
+    WHERE EXISTS (SELECT 1 FROM studio_teams WHERE id=? AND mutation_token=?)`)
+    .bind(newId(), actor.id, teamId, d.reason, beforeJson, afterJson, teamId, token));
+  try {
+    const result = await c.env.DB.batch(statements);
+    if (result[0]?.meta.changes !== 1) return c.json({ error: "studio_team_changed_or_archived" }, 409);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    return c.json({ error: message.includes("UNIQUE") ? "studio_team_name_exists" : "studio_team_update_conflict" }, 409);
+  }
+  return c.json({ team: { id: teamId, name: d.name, pm_user_id: d.pmUserId, version: d.expectedVersion + 1 } });
+});
+
+router.post("/api/admin/studio-teams/:teamId/archive", async (c) => {
+  const actor = c.get("actor");
+  if (!actor) return c.json({ error: "unauthorized" }, 401);
+  if (!isAdmin(actor)) return c.json({ error: "forbidden" }, 403);
+  const parsed = teamArchiveSchema.safeParse(await c.req.json().catch(() => undefined));
+  if (!parsed.success) return c.json({ error: "invalid_team_archive", details: parsed.error.flatten() }, 400);
+  const teamId = c.req.param("teamId");
+  const token = newId();
+  const result = await c.env.DB.batch([
+    c.env.DB.prepare(`UPDATE studio_teams SET archived_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+      version=version+1,mutation_token=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+      WHERE id=? AND version=? AND archived_at IS NULL`).bind(token, teamId, parsed.data.expectedVersion),
+    c.env.DB.prepare(`INSERT INTO audit_events (id,actor_user_id,action,subject_type,subject_id,reason,before_json,after_json)
+      SELECT ?,?,'studio_team_archived','studio_team',?,?,json_object('version',?),json_object('archived',1,'version',?)
+      WHERE EXISTS (SELECT 1 FROM studio_teams WHERE id=? AND mutation_token=?)`)
+      .bind(newId(), actor.id, teamId, parsed.data.reason, parsed.data.expectedVersion, parsed.data.expectedVersion + 1, teamId, token),
+  ]);
+  if (result[0]?.meta.changes !== 1) return c.json({ error: "studio_team_changed_or_archived" }, 409);
+  return c.json({ ok: true, archived: true });
 });
 
 router.patch("/api/admin/users/:userId/access", async (c) => {
@@ -166,6 +309,7 @@ router.post("/api/admin/users", async (c) => {
       VALUES (?, ?, 'staff_user_created', 'user', ?, 'Manual account provisioning', json_object('global_role', ?))`)
       .bind(newId(), actor.id, userId, parsed.data.role),
   ]);
+  c.executionCtx.waitUntil(issueAccountToken(c.env,userId,"invite"));
   return c.json({ user: { id: userId, email, displayName: parsed.data.displayName, role: parsed.data.role }, temporaryPassword, passwordMustBeChanged: true }, 201);
 });
 
@@ -369,6 +513,16 @@ router.put("/api/admin/orgs/:organizationId/workflow", async (c) => {
 
 export function routeAdministration(app: Hono<AppEnv>): void {
   app.route("/", router);
+}
+
+async function validateTeamRoster(db: D1Database, pmUserId: string, specialistIds: string[]): Promise<boolean> {
+  const pm = await db.prepare(`SELECT 1 FROM app_users WHERE id=? AND global_role='pm' AND disabled_at IS NULL`)
+    .bind(pmUserId).first();
+  if (!pm || specialistIds.length === 0) return false;
+  const members = await db.prepare(`SELECT COUNT(*) AS count FROM app_users
+    WHERE global_role='specialist' AND disabled_at IS NULL AND id IN (${specialistIds.map(() => "?").join(",")})`)
+    .bind(...specialistIds).first<{ count: number }>();
+  return members?.count === specialistIds.length;
 }
 
 function isAdmin(actor: Actor): boolean {

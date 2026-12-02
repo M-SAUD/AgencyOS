@@ -12,7 +12,7 @@ Chosen by the user for Cloudflare: React and TypeScript with Vite, Workers Stati
 
 ## Launch and sign-in
 
-The first release cohort is clients and project managers. Users sign in with their email address as the username and a password. Admins provision accounts; first sign-in and admin password resets issue a one-time password that must be changed. The reset password is handed off through a separately agreed secure channel. Email sign-in links, email delivery, and self-service email recovery are deferred. Product notifications are in-app only; Slack and external notification email are not part of this release. Billing and payment details are recorded manually; the platform does not take payments.
+Users sign in with email/password. Admin-provisioned accounts receive expiring invitation links; password reset links are single use. Cloudflare Email Sending delivers transactional mail when configured; local development provides previews. Slack is the conversation channel and receives configured workflow alerts. Approval decisions, internal production notes and audit history remain in the app. Invoices are drafted, approved and emailed; payments are recorded offline and never presented as provider-verified charges.
 
 ## Users
 
@@ -32,7 +32,9 @@ The client flow starts with an organization and PM assignment, invitation, clien
 
 Clients see their organization's projects, queue, lane use, assigned PM, client-visible conversation, files, and activity. Project managers see only organizations assigned to them. Specialists see assigned work and only the client context needed for it. Internal notes and files remain separate from client-visible content.
 
-The approved plan baselines are Foundation with one included lane, Growth with two, and Scale with three. An extra lane costs 25% of the client's current plan monthly equivalent and bills monthly. Annual subscriptions are paid upfront at 12 times the current monthly rate; extra lanes remain monthly add-ons. Plan prices must be recorded from an approved source. The app must not imply that a manual entry is a verified payment or create real charges, refunds, or subscriptions without an approved provider and commercial rules.
+Products are versioned recurring base plans, add-ons and standalone one-off projects. Existing agreements preserve accepted prices, currency, services, capacity, targets, dates and renewal choices. Foundation/Growth/Scale remain migrated catalog records with 1/2/3 lanes; unknown prices are never invented. One lane means one active request, containing multiple specialist tasks. Extra-lane add-ons bill monthly at a fixed price or an agreed percentage of the base monthly equivalent, initially 25%. One-off agreements need no subscription and use project-specific capacity and balanced milestones.
+
+Changes require explicit effective dates and client-approved change orders. Immediate upgrades require adjustment-invoice review. Downgrades preserve active work and block new starts until capacity permits. Pauses require an explicit billing choice and resume date. Contract end behavior is explicitly selected. Client boards are read-only apart from approval/revision actions; PMs and assigned specialists manage tasks, with audited admin overrides.
 
 Status changes record the actor, time, previous and new status, optional reason, and client visibility. Admins can adjust lane allocations with a recorded reason. PM and assignment history must remain available. Onboarding and client files need secure storage. Passwords and third-party credentials must never go into ordinary text fields.
 
@@ -42,11 +44,11 @@ The product must enforce roles, organization membership, PM assignments, task as
 
 The workflow includes Draft, Submitted, PM review, Needs client information, Brief ready, Queued, In progress, Internal review, Client review, Revision requested, Approved, Delivered/closed, Waiting on client, On hold, and Cancelled. Admins can configure permitted transitions. Each transition defines who may move the work and whether the client sees a notification. The first brief requires client approval. Other approval rules, deadlines, and notification details are open until Zellink approves them.
 
-The app must keep in-app conversations and notifications useful when email or Slack is not configured. Admins must see the real integration status. Notifications need deduplication and safe retry. File uploads need type and size validation, private storage, quarantine, a malware scanning strategy, and a fresh authorization check at download.
+The app must make missing email/Slack configuration visible and recoverable; development previews preserve local testing. Admins must see the real integration status. Notifications need deduplication and safe retry. Zellink's current upload policy accepts files without malware scanning: the server validates allowed extension, declared media type, file signature, size and per-record count, stores them in private R2, and records `malware_scan_skipped`. Downloads require fresh authorization. Revisit scanning only if a later business or legal requirement justifies it.
 
-When a subscription is paused, users cannot submit new requests and PMs cannot allocate new lanes. Existing active work can continue to completion, and its lane can be released. Client records and files are retained permanently after closure. The first release has no client export or deletion action; closing an organization changes its status and preserves its history.
+When an agreement is paused, its pool cannot start new work. Other independently active agreements may still authorize work in their scope. Existing active work can continue to completion, and its lane can be released. Client records and files are retained permanently after closure. The first release has no client export or deletion action; closing an organization changes its status and preserves its history.
 
-Open decisions: internal-user MFA; the operational handoff channel for one-time passwords; exact approval and transition rules; deadlines; safe third-party access-grant process; and service eligibility details. Until an operational policy is approved, the affected action must remain unset or be blocked. Permanent retention and the absence of export/deletion controls are approved product choices; legal requirements may require a later policy change.
+Configuration still required: real product prices/currencies/tax treatment, company identities/payment instructions, service eligibility, business calendar, Slack channels/credentials and Cloudflare email readiness. Internal-user MFA and safe third-party access grants remain operating decisions. Until an operational policy is approved, the affected action must remain unset or be blocked. Permanent retention and the absence of export/deletion controls are approved product choices; legal requirements may require a later policy change.
 
 ## Brand commitments
 
@@ -67,3 +69,11 @@ The workspace began as `color.css` plus a short Next-style `sample-layout.js` st
 ## Accessibility & inclusion
 
 The app must work on desktop, tablet, and mobile. Support keyboard navigation and alternatives to drag-and-drop. Use visible focus, accessible labels, sufficient contrast, and reduced-motion settings. Provide complete responsive loading, empty, failure, full-capacity, missing-information, permission, and offline states.
+
+## Profile and company identity
+
+Every user may edit their display name, optional job title and private avatar. Avatar files use the upload validation rules and are not malware-scanned. Job titles do not change authorization. Studio admins edit business/invoice settings. Client owners edit company profiles; billing permission controls billing details. Issued invoices retain their original identity snapshot. The supplied Zellink logo and favicon are the brand assets.
+
+## Operating references
+
+See OPERATING_GUIDE.md for workflows and release setup, founder/ops.md for the operations risk register, and IMPLEMENTATION_TRACKER.md for implementation and validation status.

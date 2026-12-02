@@ -1,17 +1,29 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { organizationRole } from "./authorization";
-import { allowedTypes, DEFAULT_MAX_UPLOAD, hasExpectedSignature, parsePositiveInteger, safeFilename, toHex } from "./files";
+import { allowedTypes, configuredMaxUpload, maxFilesPerRecord, safeFilename, toHex, validateFileSignature, validateUploadedFile } from "./files";
 import { newId } from "./security";
 import type { AppEnv } from "./types";
 
 const router = new Hono<AppEnv>();
+const onboardingChecklistKeys = [
+  "company_contact",
+  "website_links",
+  "business_goals",
+  "brand_assets",
+  "communication_preferences",
+  "existing_tools",
+] as const;
 const objectSchema = z.record(z.string().max(100), z.unknown()).refine((value) => !containsCredentialField(value), {
   message: "Passwords, tokens, and service credentials cannot be stored in onboarding text.",
 });
+const checklistSchema = z.record(z.string().max(100), z.boolean()).refine(
+  (value) => Object.keys(value).every((key) => onboardingChecklistKeys.includes(key as typeof onboardingChecklistKeys[number])),
+  "Checklist contains an unknown item.",
+);
 const updateSchema = z.object({
   answers: objectSchema.optional(),
-  checklist: z.record(z.string().max(100), z.boolean()).optional(),
+  checklist: checklistSchema.optional(),
   submit: z.boolean().optional().default(false),
 });
 
@@ -25,10 +37,10 @@ router.get("/api/orgs/:organizationId/onboarding", async (c) => {
     FROM onboarding_records WHERE organization_id = ?`).bind(organizationId)
     .first<{ id: string; status: string; answers_json: string; checklist_json: string; reviewed_by: string | null; reviewed_at: string | null; updated_at: string }>();
   if (!row) return c.json({ error: "onboarding_not_found" }, 404);
-  const files = await c.env.DB.prepare(`SELECT f.id, f.original_name, f.media_type, f.byte_size, f.scan_state, f.created_at,
+  const files = await c.env.DB.prepare(`SELECT f.id, f.original_name, f.media_type, f.byte_size, f.scan_state, f.malware_scan_skipped, f.created_at,
       u.display_name AS uploader_name
     FROM onboarding_assets f JOIN app_users u ON u.id = f.uploader_user_id
-    WHERE f.organization_id = ? AND f.onboarding_id = ? AND f.deleted_at IS NULL
+    WHERE f.organization_id = ? AND f.onboarding_id = ? AND f.deleted_at IS NULL AND f.asset_type='onboarding'
     ORDER BY f.created_at DESC`).bind(organizationId, row.id).all();
   return c.json({ onboarding: {
     id: row.id,
@@ -56,16 +68,23 @@ router.post("/api/orgs/:organizationId/onboarding/files", async (c) => {
   const onboarding = await c.env.DB.prepare(`SELECT id FROM onboarding_records WHERE organization_id = ?`)
     .bind(organizationId).first<{ id: string }>();
   if (!onboarding) return c.json({ error: "onboarding_not_found" }, 404);
-  if (c.env.FILE_UPLOADS_ENABLED === "false") return c.json({ error: "file_scanning_not_configured" }, 503);
+  if (c.env.FILE_UPLOADS_ENABLED === "false") return c.json({ error: "file_uploads_disabled" }, 503);
+  const maxFiles = maxFilesPerRecord(c.env.MAX_FILES_PER_RECORD);
+  const count = await c.env.DB.prepare(`SELECT COUNT(*) AS total FROM onboarding_assets
+    WHERE organization_id=? AND onboarding_id=? AND asset_type='onboarding' AND deleted_at IS NULL`)
+    .bind(organizationId, onboarding.id).first<{ total: number }>();
+  if ((count?.total ?? 0) >= maxFiles) return c.json({ error: "file_count_limit_reached", maxFiles }, 409);
   const form = await c.req.formData().catch(() => null);
-  const file = form?.get("file");
-  if (!(file instanceof File)) return c.json({ error: "file_required" }, 400);
-  const maxUpload = parsePositiveInteger(c.env.MAX_UPLOAD_BYTES) ?? DEFAULT_MAX_UPLOAD;
-  if (file.size < 1 || file.size > maxUpload) return c.json({ error: "upload_size_not_allowed", maxBytes: maxUpload }, 413);
-  const mediaType = file.type.trim().toLowerCase();
-  if (!allowedTypes.has(mediaType)) return c.json({ error: "file_type_not_allowed" }, 415);
-  const prefix = new Uint8Array(await file.slice(0, 16).arrayBuffer());
-  if (!hasExpectedSignature(mediaType, prefix)) return c.json({ error: "file_signature_mismatch" }, 415);
+  const files = form?.getAll("file") ?? [];
+  if (files.length !== 1 || !(files[0] instanceof File)) return c.json({ error: "file_required" }, 400);
+  const file = files[0];
+  const maxUpload = configuredMaxUpload(c.env.MAX_UPLOAD_BYTES);
+  const validationError = validateUploadedFile(file, maxUpload, allowedTypes);
+  if (validationError) {
+    const status = validationError === "upload_size_not_allowed" ? 413 : 415;
+    return c.json({ error: validationError, ...(status === 413 ? { maxBytes: maxUpload } : {}) }, status);
+  }
+  if (!(await validateFileSignature(file))) return c.json({ error: "file_signature_mismatch" }, 415);
   const fileId = newId();
   const objectKey = `org/${organizationId}/onboarding/${onboarding.id}/${fileId}`;
   const digest = toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer())));
@@ -78,25 +97,30 @@ router.post("/api/orgs/:organizationId/onboarding/files", async (c) => {
   } catch {
     return c.json({ error: "upload_storage_unavailable" }, 503);
   }
-  const scanJobId = newId();
-  const idempotencyKey = newId();
   try {
-    await c.env.DB.batch([
+    const results = await c.env.DB.batch([
       c.env.DB.prepare(`INSERT INTO onboarding_assets
-        (id, organization_id, onboarding_id, uploader_user_id, object_key, original_name, media_type, byte_size, sha256, scan_state)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_scan')`)
-        .bind(fileId, organizationId, onboarding.id, actor.id, objectKey, filename, mediaType, file.size, digest),
-      c.env.DB.prepare(`INSERT INTO onboarding_file_scan_jobs (id, organization_id, onboarding_asset_id, idempotency_key, state)
-        VALUES (?, ?, ?, ?, 'pending')`).bind(scanJobId, organizationId, fileId, idempotencyKey),
-      c.env.DB.prepare(`INSERT INTO audit_events (id, actor_user_id, organization_id, action, subject_type, subject_id, reason, after_json)
-        VALUES (?, ?, ?, 'onboarding_file_uploaded', 'file', ?, 'Quarantined for malware scanning', json_object('scan_state', 'pending_scan', 'byte_size', ?))`)
-        .bind(newId(), actor.id, organizationId, fileId, file.size),
+        (id,organization_id,onboarding_id,uploader_user_id,object_key,original_name,media_type,byte_size,sha256,scan_state,malware_scan_skipped)
+        SELECT ?,?,?,?,?,?,?,?,?,'clean',1
+        WHERE (SELECT COUNT(*) FROM onboarding_assets WHERE organization_id=? AND onboarding_id=?
+          AND asset_type='onboarding' AND deleted_at IS NULL) < ?`)
+        .bind(fileId, organizationId, onboarding.id, actor.id, objectKey, filename, file.type.toLowerCase(), file.size, digest,
+          organizationId, onboarding.id, maxFiles),
+      c.env.DB.prepare(`INSERT INTO audit_events(id,actor_user_id,organization_id,action,subject_type,subject_id,reason,after_json)
+        SELECT ?,?,?,'onboarding_file_uploaded','file',?,'Upload accepted after file validation without malware scanning',
+          json_object('malware_scan_skipped',1,'byte_size',?)
+        WHERE EXISTS(SELECT 1 FROM onboarding_assets WHERE organization_id=? AND id=?)`)
+        .bind(newId(), actor.id, organizationId, fileId, file.size, organizationId, fileId),
     ]);
+    if (results[0]?.meta.changes !== 1) {
+      await c.env.FILES.delete(objectKey).catch(() => undefined);
+      return c.json({ error: "file_count_limit_reached", maxFiles }, 409);
+    }
   } catch {
     await c.env.FILES.delete(objectKey).catch(() => undefined);
     return c.json({ error: "file_record_creation_failed" }, 409);
   }
-  return c.json({ file: { id: fileId, name: filename, byteSize: file.size, mediaType, scanState: "pending_scan" } }, 201);
+  return c.json({ file: { id: fileId, name: filename, byteSize: file.size, mediaType: file.type.toLowerCase(), scanState: "clean", malwareScanSkipped: true } }, 201);
 });
 
 router.get("/api/orgs/:organizationId/onboarding/files/:fileId/download", async (c) => {
@@ -106,7 +130,7 @@ router.get("/api/orgs/:organizationId/onboarding/files/:fileId/download", async 
   const role = await organizationRole(c.env, actor, organizationId);
   if (!role || role === "specialist") return c.json({ error: "not_found" }, 404);
   const file = await c.env.DB.prepare(`SELECT object_key, original_name, byte_size, scan_state
-    FROM onboarding_assets WHERE organization_id = ? AND id = ? AND deleted_at IS NULL`)
+    FROM onboarding_assets WHERE organization_id = ? AND id = ? AND deleted_at IS NULL AND asset_type='onboarding'`)
     .bind(organizationId, c.req.param("fileId"))
     .first<{ object_key: string; original_name: string; byte_size: number; scan_state: string }>();
   if (!file || file.scan_state !== "clean") return c.json({ error: "not_found" }, 404);
@@ -144,7 +168,10 @@ router.put("/api/orgs/:organizationId/onboarding", async (c) => {
   }
 
   const answers = parsed.data.answers ?? JSON.parse(current.answers_json) as Record<string, unknown>;
-  const checklist = parsed.data.checklist ?? JSON.parse(current.checklist_json) as Record<string, boolean>;
+  const savedChecklist = JSON.parse(current.checklist_json) as Record<string, boolean>;
+  const checklist = parsed.data.checklist
+    ? Object.fromEntries(onboardingChecklistKeys.map((key) => [key, parsed.data.checklist?.[key] ?? false]))
+    : savedChecklist;
   const status = clientRole && parsed.data.submit ? "submitted" :
     clientRole && parsed.data.answers !== undefined ? "in_progress" :
     role === "pm" && parsed.data.checklist ? "pm_review" :
@@ -178,8 +205,8 @@ router.post("/api/orgs/:organizationId/onboarding/complete", async (c) => {
   if (!record) return c.json({ error: "onboarding_not_found" }, 404);
   if (record.status === "complete") return c.json({ onboarding: { status: "complete", organizationId } });
   const checklist = JSON.parse(record.checklist_json) as Record<string, boolean>;
-  const incompleteItems = Object.entries(checklist).filter(([, complete]) => !complete).map(([key]) => key);
-  if (record.status !== "pm_review" || Object.keys(checklist).length === 0 || incompleteItems.length > 0) {
+  const incompleteItems = onboardingChecklistKeys.filter((key) => checklist[key] !== true);
+  if (record.status !== "pm_review" || incompleteItems.length > 0) {
     return c.json({ error: "onboarding_checklist_incomplete", incompleteItems }, 409);
   }
 

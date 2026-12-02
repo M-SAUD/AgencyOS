@@ -1,5 +1,7 @@
 # Zellink Studio platform workflow
 
+The current release implements the approved product/agreement and interface expansion. See IMPLEMENTATION_TRACKER.md for the current checklist and OPERATING_GUIDE.md for the authoritative operating rules. The baseline below records the original implementation; its deferred email/Slack and fixed-plan notes are superseded by those documents.
+
 ## Definition of done
 
 The local application supports a client from organization creation through onboarding, PM-approved brief, submitted request, capacity-checked lane allocation, specialist delivery, client revision or approval, and authorized file handoff. Server checks isolate each organization on every data and file operation. The running interface supports client, PM, specialist, and admin work on desktop and mobile, with keyboard access and reduced motion. Unresolved business rules stay configurable or visibly pending.
@@ -59,14 +61,16 @@ Score each candidate from 1–5 on (1) smallest maintainable boundary for this a
 
 ## Security and UI choices
 
+Current upload-policy decision: Zellink chose to trust uploaded files rather than run a malware scanner. The original scanner notes below are historical. Current uploads validate extension, declared type, signature, size and per-record count, remain in private R2, and carry the `malware_scan_skipped` flag. Migration 0033 and the matching Worker release must be applied before production uploads are enabled.
+
 - Architecture base: Vite React client plus same-origin Hono Worker API; the browser never reaches D1 or R2 directly.
 - Tenant authorization: derive user and role from the verified server-side identity, then check membership, PM assignment, task assignment, or admin capability in the use case and scoped query.
 - Lane capacity: reserve through one conditional D1 statement with database constraints and atomic event/audit/outbox triggers. No separate read-count-insert sequence.
-- Files: private R2 objects remain quarantined until a configured scanner returns clean. Cloudflare Container ClamAV is the production scanner path; production must fail closed on missing, stale, or failed scanning. Local test doubles cannot report production cleanliness.
+- Files (historical plan, superseded): private R2 objects were originally planned to remain quarantined until a scanner returned clean. This is no longer a release requirement under the approved upload policy above.
 - Upload cap: default configurable technical limit is 20 MiB, subject to the Cloudflare Worker plan limit and future approved Zellink needs.
 - Visual direction: Studio overview selected by the user; preserve the Violet Bloom tokens from `color.css`.
 - Release decisions: first cohort is clients and PMs; users sign in with email address and password. Admins provision accounts and can issue a one-time password reset; the operational secure handoff channel is pending. Email sign-in links and self-service recovery are deferred. Billing is recorded manually; product notifications are in-app only, with no Slack or notification email. Client-member count is unlimited. Pausing blocks new requests and lane allocations; current active work continues and may release its lane. Closed client data is retained permanently, with no export/deletion operation in the first release.
-- Stack source: current [shadcn Vite setup](https://ui.shadcn.com/docs/installation/vite), [Cloudflare Workers Vitest integration](https://developers.cloudflare.com/workers/testing/vitest-integration/), [Cloudflare Containers](https://developers.cloudflare.com/containers/), and [ClamAV documentation](https://docs.clamav.net/).
+- Stack source: current [shadcn Vite setup](https://ui.shadcn.com/docs/installation/vite) and [Cloudflare Workers Vitest integration](https://developers.cloudflare.com/workers/testing/vitest-integration/). The earlier Container/ClamAV architecture was superseded by Zellink's upload policy decision.
 
 ## Decision trail
 

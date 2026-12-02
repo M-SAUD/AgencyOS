@@ -13,12 +13,5 @@
     }
   ],
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "zellink-studio-test-files" }],
-  "queues": {
-    "producers": [{ "binding": "FILE_SCANS", "queue": "zellink-studio-test-file-scans" }],
-    "consumers": [
-      { "queue": "zellink-studio-test-file-scans", "max_batch_size": 10, "max_retries": 5, "dead_letter_queue": "zellink-studio-test-file-scans-dlq" },
-      { "queue": "zellink-studio-test-file-scans-dlq", "max_batch_size": 10 }
-    ]
-  },
   "vars": { "APP_MODE": "test", "MAX_UPLOAD_BYTES": "20971520", "BOOTSTRAP_SECRET": "test-only-bootstrap-secret" }
 }
