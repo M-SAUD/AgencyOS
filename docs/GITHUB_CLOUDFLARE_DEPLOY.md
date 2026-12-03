@@ -1,6 +1,6 @@
 # GitHub to Cloudflare deploy setup
 
-**Priority: High. Status checked December 3, 2026: GitHub push is current; Cloudflare deploy is still pending.** `M-SAUD/AgencyOS` `main` is synchronized at `097a5c8` and includes the app work from `b3b410d`. Cloudflare still serves Worker version `5d21b8fa-f66f-4875-9e49-9ebf59e8fd9c` from December 1; `/api/auth/status` returns 404 and `/api/health` reports uploads disabled. Workers Builds is not connected to this repository yet. Complete the connection steps below.
+**Priority: High. Status checked December 3, 2026: GitHub push is current; Cloudflare deploy is still pending.** `M-SAUD/AgencyOS` `main` is synchronized at `96cff93` and includes the app work from `b3b410d`. Cloudflare still serves Worker version `5d21b8fa-f66f-4875-9e49-9ebf59e8fd9c` from December 1; `/api/auth/status` returns 404 and `/api/health` reports uploads disabled. The Workers Builds connection and its latest build result still need confirmation in the Cloudflare dashboard. Complete or verify the connection steps below.
 
 Cloudflare's official guides: [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/), [GitHub integration](https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/github-integration/) and [Build configuration](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/).
 
@@ -30,7 +30,7 @@ The `wrangler deploy` command from a trusted local checkout remains a quick emer
 
 ## D1 migrations and release order
 
-Production D1 migrations through 0033 were applied on 2026-12-02 after a private export. Wrangler reports no pending migrations. Worker source commit `b3b410d` is pushed, but its deployment is not yet confirmed. Migration 0033 adds the explicit malware_scan_skipped flag and accepts previous pending uploads under the approved no-scanner policy.
+Production D1 migrations through 0033 were applied on 2026-12-02 after a private export. Wrangler reports no pending migrations. Worker source commit `96cff93` is pushed, but its deployment is not yet confirmed. Migration 0033 adds the explicit malware_scan_skipped flag and accepts previous pending uploads under the approved no-scanner policy.
 
 Cloudflare Workers Builds deploys the Worker; this repository intentionally does not apply D1 migrations as part of every Git build. Read the [production release and migration guide](PRODUCTION_RELEASES.md) before each schema release.
 

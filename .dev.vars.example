@@ -1,6 +1,7 @@
 # Local-only Wrangler variables. Replace this with a long random value.
 BOOTSTRAP_SECRET=replace-with-a-long-random-local-secret
-TURNSTILE_ENABLED=true
+# Turn on only after replacing the example secret with a valid widget secret.
+TURNSTILE_ENABLED=false
 TURNSTILE_SITE_KEY=0x4AAAAAAGcGNyvT08SiWRNg
 TURNSTILE_SECRET=replace-with-the-local-widget-secret
 TURNSTILE_HOSTNAMES=127.0.0.1,localhost

@@ -1,6 +1,6 @@
 /* Shared operating surfaces. Sizing belongs to the shell, never its contents. */
 body {
-  font-size: 13px;
+  font-size: 14px;
 }
 ::selection {
   background: #e5dcff;
@@ -40,7 +40,7 @@ textarea {
 }
 .page-heading h1,
 .settings-panel h1 {
-  font-family: Montserrat, sans-serif;
+  font-family: var(--font-sans);
   font-size: 25px;
   font-weight: 600;
   letter-spacing: -0.025em;
@@ -725,7 +725,7 @@ textarea {
 .draft-dialog-heading button { flex-shrink: 0; }
 .detail-header h2,
 .detail-section h3 {
-  font-family: Montserrat, sans-serif;
+  font-family: var(--font-sans);
   font-weight: 600;
 }
 
@@ -742,7 +742,7 @@ textarea {
 .studio-teams-page { display: grid; gap: 22px; }
 .studio-teams-page > .page-heading { margin-bottom: 0; }
 .studio-teams-page .page-heading .eyebrow { display: inline-block; color: #765bc0; font-size: 10px; font-weight: 700; letter-spacing: .12em; }
-.studio-teams-page .page-heading h1 { margin-top: 6px; font-family: "Playfair Display", serif; font-size: 34px; font-weight: 500; }
+.studio-teams-page .page-heading h1 { margin-top: 6px; font-family: var(--font-sans); font-size: 26px; font-weight: 650; }
 .studio-teams-page .page-heading p, .studio-team-card p, .team-empty p { color: #777181; }
 .studio-team-create, .studio-team-card, .team-empty, .team-loading { padding: 22px; border-color: #e8e4ef; box-shadow: 0 8px 28px rgb(49 35 76 / 5%); }
 .studio-team-card-heading, .studio-team-section-heading, .studio-team-card-actions, .studio-team-form-actions { display: flex; align-items: center; justify-content: space-between; gap: 14px; }

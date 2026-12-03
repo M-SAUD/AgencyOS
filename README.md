@@ -7,6 +7,7 @@ Client operations for a creative studio: onboarding, versioned products, agreeme
 - [User guide](docs/USER_GUIDE.md): navigation and daily work by role.
 - [End-to-end workflow](docs/WORKFLOW.md): client requests through specialist review and delivery.
 - [First user guide](docs/FIRST_USER.md): local previews and secure administrator creation.
+- [Self-hosting guide](docs/SELF_HOSTING.md): run a separate Cloudflare instance, configure it and create its first admin.
 - [Turnstile and authentication](docs/TURNSTILE_AND_AUTH.md): bot checks, session lifetime and marketing-site login button.
 - [Operating guide](OPERATING_GUIDE.md): agreements, billing, support and recovery.
 - [Terms and IP drafts](legal/README.md): contract pack and open legal fields.
@@ -20,7 +21,7 @@ Client operations for a creative studio: onboarding, versioned products, agreeme
 
 ## Release status
 
-The production app is at https://app.zellinkstudio.com. D1 migrations through 0033 were applied on 2026-12-02 after a private export. The codebase is maintained in `M-SAUD/AgencyOS` on `main`; verify the latest commit in Workers Builds before treating it as live. The last health check still showed the older upload-disabled Worker. The production Turnstile switch remains off until a real secret is installed. First-admin bootstrap, the production email sender and live delivery remain pending.
+The production app is at https://app.zellinkstudio.com. D1 migrations through 0033 were applied on 2026-12-02 after a private export. A live check on 2026-12-03 still found the older Worker: `/api/auth/status` returned 404 and uploads were disabled. The production Turnstile switch remains off until its secret is configured and the current Worker is deployed. Check [the release tracker](docs/WORKFLOW_IMPROVEMENT_TRACKER.md) before treating GitHub `main` as live.
 
 Current file policy: uploads go to private R2 after extension, declared media type, file signature, size and count validation. Request/onboarding files accept JPG/JPEG, PNG, WebP, GIF, PDF, TXT, CSV, ZIP, DOCX and PPTX; the default limit is 20 MiB per file and 10 files per record. Profile images are limited to 5 MiB and company logos to 2 MiB. There is no malware scanner. The database and audit record mark accepted files with `malware_scan_skipped`. Authorized downloads still require an active account and matching workspace/request permissions. Admins can turn uploads off with the `FILE_UPLOADS_ENABLED` switch.
 
@@ -75,7 +76,7 @@ Run typecheck and production build before release:
 
 Do not apply a production migration automatically on every push. Review the SQL, back up D1, check pending migrations, apply to the named production database, deploy compatible code, then smoke-check roles and data. Worker rollback does not undo D1 schema changes. Read [Production releases and D1 migrations](docs/PRODUCTION_RELEASES.md) and [GitHub connection steps](docs/GITHUB_CLOUDFLARE_DEPLOY.md) before a live release.
 
-The canonical remote is `M-SAUD/AgencyOS`. Commit `b3b410d` reached `main` on 2026-12-02, but no matching Worker deployment appeared in the latest check; production still reports uploads disabled. Confirm Workers Builds is connected to this repository and branch under Settings → Builds. See the [connection steps](docs/GITHUB_CLOUDFLARE_DEPLOY.md). The manual path is `npm run deploy:core` after migration and release review.
+The canonical remote is `M-SAUD/AgencyOS`. A GitHub push is not a deployment unless Workers Builds is connected and a successful build for that commit appears in Cloudflare. See the [connection steps](docs/GITHUB_CLOUDFLARE_DEPLOY.md). The manual path is `npm run deploy:core` after migration and release review.
 
 ## Project layout
 

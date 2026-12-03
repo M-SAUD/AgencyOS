@@ -15,7 +15,7 @@ Turnstile verification is disabled in production configuration until a real secr
 
 The portal hostname is `app.zellinkstudio.com`. For local testing, the widget also needs `localhost` and `127.0.0.1` in its Cloudflare hostname list. Do not add `zellinkstudio.com` unless a form on the marketing site itself will render this widget.
 
-The site key is public and is in `wrangler.jsonc`. The temporary secret supplied for local development is stored only in ignored `.dev.vars`; it is not committed or configured in production. If it is a placeholder or does not match this widget, Siteverify will reject the token. The widget's domain list was not inspected from the Cloudflare account, so add the hostnames above in its dashboard if they are missing.
+The site key is public and is in `wrangler.jsonc`. The secret belongs in ignored `.dev.vars` for local development and in the `zellink-studio` Worker Secrets for production. A placeholder value will fail Siteverify; use this widget's actual secret before testing sign-in locally. Confirm that the widget's registered domains include the hostnames above.
 
 Local settings in `.dev.vars`:
 
@@ -27,6 +27,12 @@ TURNSTILE_HOSTNAMES=127.0.0.1,localhost
 ```
 
 For production, first store the real secret in the `zellink-studio` Worker as a secret named `TURNSTILE_SECRET`. Then set `TURNSTILE_ENABLED` to `true` in both `wrangler.jsonc` and `wrangler.core.jsonc` before deploying. Keep `TURNSTILE_HOSTNAMES` limited to `app.zellinkstudio.com`; never include local hostnames in the production list. Do not commit any secret. A single widget may list both local and production hosts, while each environment's backend allowlist still restricts the hostname accepted there.
+
+## How Wrangler sends a secret
+
+`wrangler secret put TURNSTILE_SECRET` reads the value in the terminal (or standard input), then sends it through the authenticated Cloudflare API connection to the selected Worker. Cloudflare stores it as an encrypted Worker secret and exposes it to the Worker at runtime as `env.TURNSTILE_SECRET`. The dashboard and `wrangler secret list` show the secret's name and type, not its value. Cloudflare documents that `wrangler secret put` immediately creates and deploys a Worker version, so check the selected Worker and config first. [Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
+
+The Worker uses that value only on the server when it posts the one-use browser token to Cloudflare's Siteverify endpoint over HTTPS. It does not send the secret to the browser. Keep `.dev.vars` ignored by Git and do not paste secrets into a command line, chat, screenshots, or logs.
 
 Run `npm run dev`, then exercise sign-in and password-reset request locally. Verify the widget loads, a fresh token passes, an expired or reused token is rejected, and a wrong action or hostname is rejected. Cloudflare tokens are short-lived and single-use; after a submit attempt the UI requests a fresh token. See [Cloudflare's Turnstile setup](https://developers.cloudflare.com/turnstile/get-started/) and [content security policy requirements](https://developers.cloudflare.com/turnstile/reference/content-security-policy/).
 

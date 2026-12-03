@@ -2,6 +2,8 @@
 
 There is no universal production password. A real administrator chooses their own password during one-time bootstrap. Demo previews are available in local development. Production D1 migrations through 0033 are applied; the matching Worker release and first-admin bootstrap remain pending. No D1 user editing or remote demo seeding is required. [Release status](WORKFLOW_IMPROVEMENT_TRACKER.md#release-status)
 
+For a new Cloudflare account and a separate self-hosted copy, follow the [self-hosting guide](SELF_HOSTING.md) first.
+
 ## Local evaluation with demo roles
 
 From the repository root:
@@ -11,7 +13,8 @@ npm ci
 if (-not (Test-Path -LiteralPath .dev.vars)) {
   Copy-Item -LiteralPath .dev.vars.example -Destination .dev.vars
 }
-# Edit .dev.vars: replace the example BOOTSTRAP_SECRET with a random local value.
+# Edit .dev.vars: replace BOOTSTRAP_SECRET with a random local value. Keep
+# TURNSTILE_ENABLED=false unless TURNSTILE_SECRET is a valid widget secret.
 npm run build
 npm run db:migrate:local
 npm run db:seed:local
@@ -40,7 +43,7 @@ If claimed, use the existing account or normal recovery flow. Do not reset the b
 
 ## First production super administrator
 
-Read-only verification on **2026-12-01** found zero production users and bootstrap `pending`. This is a dated observation; check the current state before attempting bootstrap.
+Read-only verification on **2026-12-03** found zero production users and bootstrap `pending`. Check this again immediately before bootstrap in case another administrator has completed setup.
 
 ### Check the target
 

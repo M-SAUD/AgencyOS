@@ -2,7 +2,7 @@
 
 The request-to-delivery and security follow-up is tracked in [Workflow improvement tracker](docs/WORKFLOW_IMPROVEMENT_TRACKER.md).
 
-Status: last Worker deployment `5d21b8fa-f66f-4875-9e49-9ebf59e8fd9c` on 2026-12-01. Production D1 migrations 0031–0033 were applied on 2026-12-02 after a private export; matching code is being pushed now. The last read-only check found zero users, organizations and requests; first-admin bootstrap remains pending. Owner reports Workers Builds dashboard setup; verify this push in build history. Email sender and live delivery remain pending.
+Status: last Worker deployment `5d21b8fa-f66f-4875-9e49-9ebf59e8fd9c` on 2026-12-01. Production D1 migrations 0031–0033 were applied on 2026-12-02 after a private export. GitHub `main` is at `96cff93`; no matching production Worker release is confirmed. A read-only check on 2026-12-03 found zero users, organizations and requests and bootstrap `pending`; first-admin setup remains pending. Owner reports Workers Builds dashboard setup; verify its build history. Email sender and live delivery remain pending.
 
 | ID | Work | Status | Acceptance |
 | --- | --- | --- | --- |
@@ -37,7 +37,7 @@ Status: last Worker deployment `5d21b8fa-f66f-4875-9e49-9ebf59e8fd9c` on 2026-12
 - Slack: bot token, internal channel and client channel IDs.
 - Production D1 migration 0033 is applied, but file upload code is not live until this Worker release succeeds. Then confirm private R2 storage, sharing, download authorization and extension/size/count limits with safe sample files. No malware scanner is planned by owner decision.
 - Invoices: approved prices, currency, tax treatment, business identity and payment instructions.
-- Production access: read-only verification on 2026-12-02 found zero users, organizations and requests; create the first admin interactively after the Worker release.
+- Production access: read-only verification on 2026-12-03 found zero users, organizations and requests and bootstrap `pending`; create the first admin interactively after the Worker release.
 
 ## Validation
 
@@ -52,7 +52,7 @@ Status: last Worker deployment `5d21b8fa-f66f-4875-9e49-9ebf59e8fd9c` on 2026-12
 - Production received the follow-up application and migrations through 0030 in the core deployment; see the latest deployment record.
 - Current Worker version `5d21b8fa-f66f-4875-9e49-9ebf59e8fd9c` also includes persistent structured Logs and Issues detection. A live API event was observed after deployment.
 - All 39 local tests passed after fixing a reminder-query syntax error and updating the upload test for unscanned accepted files. TypeScript, production build, local migration and Wrangler core dry run passed. Production D1 is at 0033; the Worker release is pending the GitHub build.
-- The Impeccable detector found only the incumbent Montserrat font advisory in `src/studio.css`. A rendered browser pass was not possible in this session because the computer-use browser host was unavailable.
+- Typography has been moved to the system sans stack, with a clearer 14px base size and consistent heading weights; Montserrat and Playfair font packages were removed. Typecheck and production build pass. A rendered browser pass was not possible in this session because the computer-use browser host was unavailable.
 
 ## Documentation / integration audit follow-up
 
