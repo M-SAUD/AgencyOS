@@ -47,7 +47,7 @@ Status: last Worker deployment `5d21b8fa-f66f-4875-9e49-9ebf59e8fd9c` on 2026-12
 - Wrangler core deployment dry run passed against the no-scanner configuration; no production deployment was made.
 - Browser checks: profile editing/saving; catalog/dialogs; URL navigation; request filters; desktop/mobile request dialog containment and one overlay; built Worker SPA deep link.
 - Frontend output split into React, UI, motion, board and application chunks; no oversized-chunk warning.
-- Impeccable detector reported only two incumbent Montserrat font warnings; existing typography was deliberately retained.
+- The earlier typography audit found Montserrat and Playfair styles inconsistent across the app; the current update replaces them with a clean system sans stack.
 - Live email and Slack delivery have not been exercised without the required external configuration.
 - Production received the follow-up application and migrations through 0030 in the core deployment; see the latest deployment record.
 - Current Worker version `5d21b8fa-f66f-4875-9e49-9ebf59e8fd9c` also includes persistent structured Logs and Issues detection. A live API event was observed after deployment.
