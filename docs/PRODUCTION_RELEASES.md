@@ -52,4 +52,4 @@ Cloudflare references: [D1 migrations](https://developers.cloudflare.com/d1/refe
 
 ## Current release state
 
-Production D1 migrations through 0033 were applied on 2026-12-02 after a private export; Worker source commit `38f484d` is pushed, but no matching Worker release is confirmed. Wrangler reports no pending migrations. A read-only check on 2026-12-03 found zero users, organizations and requests and bootstrap `pending`. The first admin and email sender setup remain pending. See the [deployment tracker](../IMPLEMENTATION_TRACKER.md) and [GitHub connection steps](GITHUB_CLOUDFLARE_DEPLOY.md).
+Production D1 migrations through 0033 were applied on 2026-12-02 after a private export; the latest Worker source is pushed, but no matching Worker release is confirmed. Wrangler reports no pending migrations. A read-only check on 2026-12-03 found zero users, organizations and requests and bootstrap `pending`. The first admin and email sender setup remain pending. See the [deployment tracker](../IMPLEMENTATION_TRACKER.md) and [GitHub connection steps](GITHUB_CLOUDFLARE_DEPLOY.md).
