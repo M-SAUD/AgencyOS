@@ -1,6 +1,6 @@
 # GitHub to Cloudflare deploy setup
 
-**Priority: High. Status: not verified.** The repository remote is `M-SAUD/AgencyOS`. Commit `b3b410d` reached `main` on 2026-12-02, but no new Worker deployment appeared in the latest check. Confirm Workers Builds is connected to this repository and branch. If no build appears, complete the connection steps below.
+**Priority: High. Status checked December 3, 2026: GitHub push is current; Cloudflare deploy is still pending.** `M-SAUD/AgencyOS` `main` is synchronized at `097a5c8` and includes the app work from `b3b410d`. Cloudflare still serves Worker version `5d21b8fa-f66f-4875-9e49-9ebf59e8fd9c` from December 1; `/api/auth/status` returns 404 and `/api/health` reports uploads disabled. Workers Builds is not connected to this repository yet. Complete the connection steps below.
 
 Cloudflare's official guides: [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/), [GitHub integration](https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/github-integration/) and [Build configuration](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/).
 
