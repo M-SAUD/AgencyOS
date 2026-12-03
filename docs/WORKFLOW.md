@@ -4,7 +4,7 @@ This guide describes the end-to-end path from studio setup to client delivery. I
 
 ## Release and setup status
 
-The last recorded production Worker is `5d21b8fa-f66f-4875-9e49-9ebf59e8fd9c` from December 1. D1 migrations 0031–0033 were applied on December 2; GitHub `main` is at `96cff93`, but no matching Worker release is confirmed. A read-only check on December 3 found zero users, organizations and requests and bootstrap `pending`. Check the [implementation tracker](WORKFLOW_IMPROVEMENT_TRACKER.md#release-status) before relying on features not yet deployed.
+The last recorded production Worker is `5d21b8fa-f66f-4875-9e49-9ebf59e8fd9c` from December 1. D1 migrations 0031–0033 were applied on December 2; GitHub `main` is at `38f484d`, but no matching Worker release is confirmed. A read-only check on December 3 found zero users, organizations and requests and bootstrap `pending`. Check the [implementation tracker](WORKFLOW_IMPROVEMENT_TRACKER.md#release-status) before relying on features not yet deployed.
 
 Production has no demo accounts or shared demo password. The first administrator is created with the one-time bootstrap described in [First user](FIRST_USER.md). Local demo accounts are synthetic identities enabled only by local development seeding.
 

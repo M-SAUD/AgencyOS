@@ -2,7 +2,7 @@
 
 The request-to-delivery and security follow-up is tracked in [Workflow improvement tracker](docs/WORKFLOW_IMPROVEMENT_TRACKER.md).
 
-Status: last Worker deployment `5d21b8fa-f66f-4875-9e49-9ebf59e8fd9c` on 2026-12-01. Production D1 migrations 0031–0033 were applied on 2026-12-02 after a private export. GitHub `main` is at `96cff93`; no matching production Worker release is confirmed. A read-only check on 2026-12-03 found zero users, organizations and requests and bootstrap `pending`; first-admin setup remains pending. Owner reports Workers Builds dashboard setup; verify its build history. Email sender and live delivery remain pending.
+Status: last Worker deployment `5d21b8fa-f66f-4875-9e49-9ebf59e8fd9c` on 2026-12-01. Production D1 migrations 0031–0033 were applied on 2026-12-02 after a private export. GitHub `main` is at `38f484d`; no matching production Worker release is confirmed. A read-only check on 2026-12-03 found zero users, organizations and requests and bootstrap `pending`; first-admin setup remains pending. Owner reports Workers Builds dashboard setup; verify its build history. Email sender and live delivery remain pending.
 
 | ID | Work | Status | Acceptance |
 | --- | --- | --- | --- |
