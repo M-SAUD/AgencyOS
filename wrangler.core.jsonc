@@ -48,7 +48,7 @@
   "vars": {
     "APP_MODE": "production",
     "APP_URL": "https://app.zellinkstudio.com",
-    "TURNSTILE_ENABLED": "false",
+    "TURNSTILE_ENABLED": "true",
     "TURNSTILE_SITE_KEY": "0x4AAAAAAGcGNyvT08SiWRNg",
     "TURNSTILE_HOSTNAMES": "app.zellinkstudio.com",
     "MARKETING_SITE_ORIGIN": "https://zellinkstudio.com",
