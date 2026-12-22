@@ -6,6 +6,7 @@ import {
   organizationRole,
 } from "./authorization";
 import { newId } from "./security";
+import { queueWorkflowNotification } from "./workflow-notifications";
 import type { AppEnv } from "./types";
 
 const router = new Hono<AppEnv>();
@@ -265,6 +266,14 @@ router.post(
           status.version,
         ),
       );
+      statements.push(...queueWorkflowNotification(c.env.DB, {
+        type: "brief_ready",
+        organizationId,
+        requestId,
+        eventId: approvalId,
+        expectedStatus: "brief_ready",
+        expectedVersion: status.version + 1,
+      }));
     }
     statements.push(
       c.env.DB.prepare(
@@ -339,11 +348,14 @@ router.post(
     }
     const expected = z.object({
       links: z.array(figmaReviewUrl).max(100),
+      expectedVersion: z.number().int().positive().optional(),
     }).safeParse(await c.req.json().catch(() => undefined));
     if (!expected.success) return c.json({ error: "confirm_reviewed_figma_links" }, 400);
+    if (expected.data.expectedVersion !== undefined && expected.data.expectedVersion !== current.version)
+      return c.json({ error: "request_changed_or_stale" }, 409);
     const approvalId = newId();
     try {
-      const result = await c.env.DB.batch([
+      const statements = [
         c.env.DB.prepare(
           `INSERT INTO approvals (id, organization_id, request_id, approval_kind, state, submitted_version, deliverables_json)
         SELECT ?, r.organization_id, r.id, 'deliverable', 'pending', r.version + 1,
@@ -371,7 +383,16 @@ router.post(
         SELECT ?, ?, ?, 'deliverable_submitted', 'request', ?, 'Submitted for client review', ?
         WHERE EXISTS (SELECT 1 FROM approvals WHERE id=?)`,
         ).bind(newId(), actor.id, organizationId, requestId, requestId, approvalId),
-      ]);
+      ];
+      statements.push(...queueWorkflowNotification(c.env.DB, {
+        type: "deliverable_shared",
+        organizationId,
+        requestId,
+        eventId: approvalId,
+        expectedStatus: "client_review",
+        expectedVersion: current.version + 1,
+      }));
+      const result = await c.env.DB.batch(statements);
       if (!result[0]?.meta.changes) return c.json({ error: "delivery_links_or_tasks_changed" }, 409);
     } catch (error) {
       if (String(error).includes("workflow_transition_not_configured"))
@@ -516,6 +537,15 @@ router.post(
         requestId,
       ),
     );
+    statements.push(...queueWorkflowNotification(c.env.DB, {
+      type: "client_decision",
+      organizationId,
+      requestId,
+      eventId: approvalId,
+      expectedStatus: nextStatus ?? approval.status,
+      expectedVersion: approval.version + (nextStatus ? 1 : 0),
+      decision: parsed.data.decision,
+    }));
     try {
       const [decision] = await c.env.DB.batch(statements);
       if (decision?.meta.changes !== 1)
@@ -625,13 +655,22 @@ router.post(
     ];
     for (const title of d.titles) {
       const id = newId();
+      const taskAssignmentId = newId();
       ops.push(
         c.env.DB.prepare(
           "INSERT INTO specialist_tasks(id,organization_id,request_id,title,internal_scope,status,created_by) VALUES(?,?,?,?,'Created from service template','assigned',?)",
         ).bind(id, org, request, title, actor.id),
         c.env.DB.prepare(
           "INSERT INTO task_assignments(id,organization_id,task_id,specialist_user_id,assigned_by,reason) VALUES(?,?,?,?,?,'PM confirmed template suggestion')",
-        ).bind(newId(), org, id, d.specialistId, actor.id),
+        ).bind(taskAssignmentId, org, id, d.specialistId, actor.id),
+        ...queueWorkflowNotification(c.env.DB, {
+          type: "task_assigned",
+          organizationId: org,
+          requestId: request,
+          taskId: id,
+          taskAssignmentId,
+          eventId: taskAssignmentId,
+        }),
       );
     }
     try {
@@ -681,6 +720,7 @@ router.post(
     if (!(await allEligibleSpecialists(c.env.DB, actor.id, role, parsed.data.specialistIds)))
       return c.json({ error: "specialist_not_eligible" }, 403);
     const taskId = newId();
+    const assignmentIds = parsed.data.specialistIds.map(() => newId());
     const statements = [
       c.env.DB.prepare(
         `INSERT INTO specialist_tasks (id, organization_id, request_id, title, internal_scope, status, created_by)
@@ -693,11 +733,11 @@ router.post(
         parsed.data.internalScope,
         actor.id,
       ),
-      ...parsed.data.specialistIds.map((specialistId) =>
+      ...parsed.data.specialistIds.map((specialistId, index) =>
         c.env.DB.prepare(
           `INSERT INTO task_assignments
       (id, organization_id, task_id, specialist_user_id, assigned_by, reason) VALUES (?, ?, ?, ?, ?, 'Assigned by project manager')`,
-        ).bind(newId(), organizationId, taskId, specialistId, actor.id),
+        ).bind(assignmentIds[index]!, organizationId, taskId, specialistId, actor.id),
       ),
       c.env.DB.prepare(
         `INSERT INTO audit_events (id, actor_user_id, organization_id, action, subject_type, subject_id, reason, after_json, request_id)
@@ -710,6 +750,14 @@ router.post(
         JSON.stringify(parsed.data.specialistIds),
         requestId,
       ),
+      ...assignmentIds.flatMap((taskAssignmentId) => queueWorkflowNotification(c.env.DB, {
+        type: "task_assigned",
+        organizationId,
+        requestId,
+        taskId,
+        taskAssignmentId,
+        eventId: taskAssignmentId,
+      })),
     ];
     try { await c.env.DB.batch(statements); }
     catch (error) {
@@ -794,6 +842,14 @@ router.post(
           parsed.data.specialistUserId,
           task.request_id,
         ),
+        ...queueWorkflowNotification(c.env.DB, {
+          type: "task_assigned",
+          organizationId,
+          requestId: task.request_id,
+          taskId,
+          taskAssignmentId: assignmentId,
+          eventId: assignmentId,
+        }),
       ]);
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
@@ -945,6 +1001,15 @@ router.patch("/api/orgs/:organizationId/tasks/:taskId", async (c) => {
         AND NOT EXISTS(SELECT 1 FROM specialist_tasks t WHERE t.request_id=requests.id AND t.organization_id=requests.organization_id AND t.status NOT IN ('internal_review','done'))`,
       ).bind(actor.id, role, organizationId, task.request_id, taskId, mutationId),
     );
+  }
+  if (parsed.data.status === "blocked" && task.status !== "blocked") {
+    statements.push(...queueWorkflowNotification(c.env.DB, {
+      type: "task_blocked",
+      organizationId,
+      requestId: task.request_id,
+      taskId,
+      eventId: mutationId,
+    }));
   }
   try {
     const results = await c.env.DB.batch(statements);

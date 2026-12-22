@@ -1,14 +1,15 @@
 import type { Bindings } from "./types";
+import { defaultStudioTimezone, effectiveStudioSettings } from "./studio-identity";
 type Calendar = { timezone: string; weekdays: number[]; holidays: string[] };
 export async function studioCalendar(env: Bindings): Promise<Calendar> {
   const row = await env.DB.prepare(
-    "SELECT details_json FROM company_settings WHERE scope_id='studio'",
-  ).first<{ details_json: string }>();
-  const d = JSON.parse(row?.details_json ?? "{}");
+    "SELECT details_json,updated_by FROM company_settings WHERE scope_id='studio'",
+  ).first<{ details_json: string; updated_by: string | null }>();
+  const d = effectiveStudioSettings(env, row);
   return {
-    timezone: d.timezone ?? "Asia/Colombo",
-    weekdays: d.weekdays ?? [1, 2, 3, 4, 5],
-    holidays: d.holidays ?? [],
+    timezone: typeof d.timezone === "string" && d.timezone ? d.timezone : defaultStudioTimezone(env),
+    weekdays: Array.isArray(d.weekdays) ? d.weekdays as number[] : [1, 2, 3, 4, 5],
+    holidays: Array.isArray(d.holidays) ? d.holidays as string[] : [],
   };
 }
 export function calendarDay(at: Date, timezone: string) {

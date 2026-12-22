@@ -26,7 +26,7 @@ router.get("/api/profile/export", async (c) => {
     c.env.DB.prepare("SELECT id,state,created_at,updated_at,resolution FROM data_deletion_requests WHERE user_id=? ORDER BY created_at DESC")
       .bind(actor.id),
   ]);
-  c.header("Content-Disposition", 'attachment; filename="zellink-account-data.json"');
+  c.header("Content-Disposition", 'attachment; filename="account-data.json"');
   return c.json({
     generatedAt: new Date().toISOString(),
     profile: profile.results[0],
@@ -66,7 +66,7 @@ router.get("/api/orgs/:org/export", async (c) => {
   ]);
   if (!access?.results.length) return c.json({ error: "not_found" }, 404);
   if (!rows[0]?.results.length) return c.json({ error: "not_found" }, 404);
-  c.header("Content-Disposition", 'attachment; filename="zellink-workspace-data.json"');
+  c.header("Content-Disposition", 'attachment; filename="workspace-data.json"');
   return c.json({
     generatedAt: new Date().toISOString(),
     ...Object.fromEntries(statements.map(([name], index) => [name, rows[index]?.results ?? []])),

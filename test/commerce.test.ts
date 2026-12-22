@@ -5,6 +5,7 @@ import worker from "../worker/index";
 import { newId, sessionCookie, sha256 } from "../worker/security";
 import { nextPeriod, invoiceTotal, generateInvoices } from "../worker/commerce";
 import { addBusinessDays, businessDaysBetween } from "../worker/calendar";
+import { studioScheduled } from "../worker/studio";
 
 async function user(role = "admin") {
   const id = newId(),
@@ -17,7 +18,7 @@ async function user(role = "admin") {
       "INSERT INTO auth_sessions(id,user_id,token_hash,expires_at) VALUES(?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now','+1 day'))",
     ).bind(newId(), id, await sha256(raw)),
   ]);
-  return { id, cookie: sessionCookie(raw, "test").split(";")[0]! };
+  return { id, cookie: sessionCookie(raw, "test", env.SESSION_COOKIE_STEM).split(";")[0]! };
 }
 async function req(
   cookie: string,
@@ -83,6 +84,29 @@ async function product(
   return r.json() as Promise<{ id: string; versionId: string }>;
 }
 describe("studio commerce and permissions", () => {
+  it("keeps an invoice in draft if a named studio has no production app URL", async () => {
+    const f = await fixture();
+    const draft = await req(f.a.cookie, `/api/orgs/${f.org}/invoices`, "POST", {
+      currency: "USD", lines: [{ description: "Project", quantity: 1, unitMinor: 10000 }],
+      taxBps: 0, dueOn: "2026-12-31", key: newId(),
+    });
+    expect(draft.status).toBe(201);
+    const { id } = await draft.json() as { id: string };
+    const studio = await env.DB.prepare("SELECT details_json FROM company_settings WHERE scope_id='studio'").first<{ details_json: string }>();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE company_settings SET details_json=? WHERE scope_id='studio'").bind(JSON.stringify({ legalName: "Studio", address: "Studio address", paymentInstructions: "Bank transfer" })),
+      env.DB.prepare("INSERT INTO company_settings(scope_id,details_json) VALUES(?,?)").bind(f.org, JSON.stringify({ legalName: "Client", address: "Client address", billingEmail: "billing@example.test" })),
+    ]);
+    try {
+      const response = await worker.fetch(new Request(`https://studio.example/api/orgs/${f.org}/invoices/${id}/issue`, {
+        method: "POST", headers: { Cookie: f.a.cookie, "Content-Type": "application/json" }, body: "{}",
+      }), { ...env, APP_MODE: "production", STUDIO_NAME: "Northwind", APP_URL: undefined }, createExecutionContext());
+      expect(response.status).toBe(500);
+      expect(await env.DB.prepare("SELECT state,number FROM invoices WHERE id=?").bind(id).first()).toMatchObject({ state: "draft", number: null });
+    } finally {
+      await env.DB.prepare("UPDATE company_settings SET details_json=? WHERE scope_id='studio'").bind(studio!.details_json).run();
+    }
+  });
   it("limits the service menu to assigned active agreement snapshots and active add-ons", async () => {
     const f = await fixture();
     const other = await fixture();
@@ -388,11 +412,32 @@ describe("studio commerce and permissions", () => {
         )
       ).status,
     ).toBe(409);
-    await env.DB.prepare(
-      "UPDATE invoices SET state='issued',snapshot_json='{}' WHERE id=?",
-    )
-      .bind(id)
-      .run();
+    const studioSettings = await env.DB.prepare("SELECT details_json FROM company_settings WHERE scope_id='studio'")
+      .first<{ details_json: string }>();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE company_settings SET details_json=? WHERE scope_id='studio'")
+        .bind(JSON.stringify({ legalName: "Studio", address: "Studio address", paymentInstructions: "Bank transfer" })),
+      env.DB.prepare(`INSERT INTO company_settings(scope_id,details_json) VALUES(?,?)
+        ON CONFLICT(scope_id) DO UPDATE SET details_json=excluded.details_json`)
+        .bind(f.org, JSON.stringify({ legalName: "Client", address: "Client address", billingEmail: "billing@example.test" })),
+    ]);
+    try {
+      const issued = await req(f.a.cookie, `/api/orgs/${f.org}/invoices/${id}/issue`, "POST", {});
+      expect(issued.status, await issued.clone().text()).toBe(200);
+      expect(await env.DB.prepare("SELECT event_key,json_extract(payload_json,'$.to') AS recipient,json_extract(payload_json,'$.path') AS path FROM notification_outbox WHERE event_key=?")
+        .bind(`workflow:invoice_issued:${id}`).first()).toEqual({
+          event_key: `workflow:invoice_issued:${id}`,
+          recipient: "billing@example.test",
+          path: `/app/clients/${f.org}/invoices/${id}`,
+        });
+      expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM notifications WHERE organization_id=? AND user_id=? AND event_key=?")
+        .bind(f.org, f.owner.id, `billing:${id}:invoice_issued:${id}:${f.owner.id}`).first<number>("n")).toBe(1);
+      await env.DB.prepare("UPDATE notification_outbox SET created_at='2000-01-01T00:00:00.000Z',next_attempt_at=NULL WHERE event_key=?")
+        .bind(`workflow:invoice_issued:${id}`).run();
+      await studioScheduled({ ...env, APP_MODE: "development" }, "manual");
+      expect(await env.DB.prepare("SELECT state FROM notification_outbox WHERE event_key=?")
+        .bind(`workflow:invoice_issued:${id}`).first()).toEqual({ state: "sent" });
+
     const pay = {
       amountMinor: 7500,
       paidOn: "2026-11-29",
@@ -409,6 +454,20 @@ describe("studio commerce and permissions", () => {
         )
       ).status,
     ).toBe(200);
+    const paymentEvent = await env.DB.prepare(`SELECT event_key,payload_json FROM notification_outbox
+      WHERE json_extract(payload_json,'$.workflowEvent')='payment_recorded' AND json_extract(payload_json,'$.invoiceId')=?`)
+      .bind(id).first<{ event_key: string; payload_json: string }>();
+    expect(paymentEvent!.event_key).toMatch(/^workflow:payment_recorded:/u);
+    expect(JSON.parse(paymentEvent!.payload_json)).toMatchObject({
+      to: "billing@example.test",
+      invoiceId: id,
+      workflowEvent: "payment_recorded",
+      path: `/app/clients/${f.org}/invoices/${id}`,
+    });
+    expect(paymentEvent!.payload_json).not.toContain("Bank reference");
+    const paymentPayload = JSON.parse(paymentEvent!.payload_json) as { paymentId: string };
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM notifications WHERE organization_id=? AND user_id=? AND event_key=?")
+      .bind(f.org, f.owner.id, `billing:${id}:payment_recorded:${paymentPayload.paymentId}:${f.owner.id}`).first<number>("n")).toBe(1);
     expect(
       (
         await req(
@@ -434,6 +493,22 @@ describe("studio commerce and permissions", () => {
         .bind(id)
         .run(),
     ).rejects.toThrow(/immutable/);
+    const paymentEventKey = paymentEvent!.event_key;
+    await env.DB.batch([
+      env.DB.prepare("UPDATE memberships SET client_role='member',can_manage_billing=0 WHERE organization_id=? AND user_id=?")
+        .bind(f.org, f.owner.id),
+      env.DB.prepare("UPDATE notification_outbox SET created_at='2000-01-01T00:00:00.000Z',next_attempt_at=NULL WHERE event_key IN (?,?)")
+        .bind(`workflow:invoice_issued:${id}`, paymentEventKey),
+    ]);
+    const inbox = await req(f.owner.cookie, "/api/notifications");
+    expect(await inbox.text()).not.toContain(`billing:${id}:`);
+    await studioScheduled({ ...env, APP_MODE: "development" }, "manual");
+    expect(await env.DB.prepare("SELECT state,payload_json FROM notification_outbox WHERE event_key=?")
+      .bind(paymentEventKey).first()).toEqual({ state: "skipped", payload_json: "{}" });
+    } finally {
+      if (studioSettings) await env.DB.prepare("UPDATE company_settings SET details_json=? WHERE scope_id='studio'")
+        .bind(studioSettings.details_json).run();
+    }
   });
   it("blocks demo authentication outside development and malformed avatar formats", async () => {
     expect(

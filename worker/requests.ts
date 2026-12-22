@@ -9,6 +9,7 @@ import {
   type OrganizationRole,
 } from "./authorization";
 import { newId } from "./security";
+import { queueWorkflowNotification, type WorkflowNotificationEvent } from "./workflow-notifications";
 import type { Actor, AppEnv } from "./types";
 
 const router = new Hono<AppEnv>();
@@ -95,6 +96,10 @@ interface RequestRow {
   updated_at: string;
   lane_number: number | null;
   active_task_count: number;
+  pending_approval_kind: string | null;
+  latest_brief_approval: string | null;
+  pool_state: string | null;
+  capacity_pool_id: string | null;
 }
 
 router.get("/api/orgs/:organizationId/requests", async (c) => {
@@ -107,6 +112,9 @@ router.get("/api/orgs/:organizationId/requests", async (c) => {
   const rows = await c.env.DB.prepare(
     `
     SELECT r.id, r.organization_id, r.project_id, p.name AS project_name, r.title, r.summary, r.objective, r.service_type,
+      r.target_at, r.clock_paused_at, r.capacity_pool_id, (SELECT cp.state FROM capacity_pools cp WHERE cp.id=r.capacity_pool_id AND cp.organization_id=r.organization_id) AS pool_state,
+      (SELECT a.approval_kind FROM approvals a WHERE a.organization_id = r.organization_id AND a.request_id = r.id AND a.state = 'pending' AND a.submitted_version = r.version ORDER BY a.created_at DESC LIMIT 1) AS pending_approval_kind,
+      (SELECT a.state FROM approvals a JOIN brief_versions b ON b.id = a.brief_version_id AND b.organization_id = a.organization_id WHERE a.organization_id = r.organization_id AND a.request_id = r.id AND a.approval_kind = 'first_brief' ORDER BY b.version_number DESC LIMIT 1) AS latest_brief_approval,
       r.status, r.version, r.priority, r.desired_timing, r.references_json, r.queue_position, r.created_by,
       creator.display_name AS created_by_name, r.created_at, r.updated_at,
       a.lane_number, (SELECT COUNT(*) FROM specialist_tasks t WHERE t.organization_id = r.organization_id
@@ -121,9 +129,9 @@ router.get("/api/orgs/:organizationId/requests", async (c) => {
   )
     .bind(organizationId, ...scope.params)
     .all<RequestRow>();
-  const clientView = role === "client_owner" || role === "client_member";
+  const viewer = await requestViewer(c.env, actor.id, organizationId, role);
   return c.json({
-    requests: rows.results.map((row) => shapeRequest(row, clientView)),
+    requests: await Promise.all(rows.results.map((row) => shapeRequestForViewer(c.env, row, viewer))),
   });
 });
 
@@ -137,7 +145,7 @@ router.get("/api/orgs/:organizationId/requests/:requestId", async (c) => {
     return c.json({ error: "not_found" }, 404);
   const row = await getRequest(c.env, organizationId, requestId);
   if (!row) return c.json({ error: "not_found" }, 404);
-  return c.json({ request: shapeRequest(row, role === "client_owner" || role === "client_member") });
+  return c.json({ request: await shapeRequestForViewer(c.env, row, await requestViewer(c.env, actor.id, organizationId, role)) });
 });
 
 router.post("/api/orgs/:organizationId/requests", async (c) => {
@@ -269,6 +277,14 @@ router.post("/api/orgs/:organizationId/requests", async (c) => {
       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE organization_id = ? AND id = ? AND status = 'draft'`,
       ).bind(transitionRole, actor.id, organizationId, requestId),
     );
+    statements.push(...queueWorkflowNotification(c.env.DB, {
+      type: "request_submitted",
+      organizationId,
+      requestId,
+      eventId: requestId,
+      expectedStatus: "submitted",
+      expectedVersion: 2,
+    }));
   }
   try {
     await c.env.DB.batch(statements);
@@ -279,7 +295,7 @@ router.post("/api/orgs/:organizationId/requests", async (c) => {
   return c.json(
     {
       request: row
-        ? shapeRequest(row, role === "client_owner" || role === "client_member")
+        ? await shapeRequestForViewer(c.env, row, await requestViewer(c.env, actor.id, organizationId, role))
         : null,
     },
     201,
@@ -364,21 +380,43 @@ router.post(
       );
     const clientVisible = !reopensProduction && permitted.client_visible === 1;
     let update: D1Result;
-    try {
-      update = await c.env.DB.prepare(
-        `UPDATE requests SET status = ?, version = version + 1, updated_by = ?,
+    const statements = [c.env.DB.prepare(
+      `UPDATE requests SET status = ?, version = version + 1, updated_by = ?,
       last_transition_role = ?, last_transition_reason = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
       WHERE organization_id = ? AND id = ? AND status = ? AND version = ?`,
-      ).bind(
-        parsed.data.toStatus,
-        actor.id,
-        role,
-        parsed.data.reason || null,
-        organizationId,
-        requestId,
-        current.status,
-        parsed.data.expectedVersion,
-      ).run();
+    ).bind(
+      parsed.data.toStatus,
+      actor.id,
+      role,
+      parsed.data.reason || null,
+      organizationId,
+      requestId,
+      current.status,
+      parsed.data.expectedVersion,
+    )];
+    let notificationType: WorkflowNotificationEvent["type"] | undefined;
+    if (parsed.data.toStatus === "submitted") notificationType = "request_submitted";
+    else if (["needs_client_info", "waiting_on_client"].includes(parsed.data.toStatus)) notificationType = "client_info_requested";
+    else if (parsed.data.toStatus === "delivered") notificationType = "request_delivered";
+    if (notificationType) statements.push(...queueWorkflowNotification(c.env.DB, {
+      type: notificationType,
+      organizationId,
+      requestId,
+      eventId: `${requestId}:${current.version + 1}`,
+      expectedStatus: parsed.data.toStatus,
+      expectedVersion: current.version + 1,
+    }));
+    else if (reopensProduction) statements.push(...queueWorkflowNotification(c.env.DB, {
+      type: "task_returned",
+      organizationId,
+      requestId,
+      eventId: `${requestId}:${current.version + 1}`,
+      expectedStatus: "in_progress",
+      expectedVersion: current.version + 1,
+    }));
+    try {
+      const results = await c.env.DB.batch(statements);
+      update = results[0]!;
     } catch (error) {
       return mapRequestError(c, error);
     }
@@ -388,7 +426,7 @@ router.post(
     const row = await getRequest(c.env, organizationId, requestId);
     return c.json({
       request: row
-        ? shapeRequest(row, role === "client_owner" || role === "client_member")
+        ? await shapeRequestForViewer(c.env, row, await requestViewer(c.env, actor.id, organizationId, role))
         : null,
       clientVisible,
     });
@@ -778,7 +816,91 @@ export function routeRequests(app: Hono<AppEnv>): void {
   app.route("/", router);
 }
 
-function shapeRequest(row: RequestRow, clientView: boolean) {
+type RequestViewer = { client: boolean; canSubmit: boolean; canApprove: boolean; onboardingComplete: boolean; organizationPaused: boolean; transitions: Set<string>; services: Map<string, Promise<string[]>> };
+
+async function requestViewer(env: AppEnv["Bindings"], userId: string, organizationId: string, role: OrganizationRole): Promise<RequestViewer> {
+  const client = role === "client_owner" || role === "client_member";
+  if (!client) return { client: false, canSubmit: false, canApprove: false, onboardingComplete: false, organizationPaused: false, transitions: new Set(), services: new Map() };
+  const [membership, transitions, setup] = await Promise.all([
+    env.DB.prepare("SELECT client_role, can_submit, can_approve FROM memberships WHERE organization_id = ? AND user_id = ?")
+      .bind(organizationId, userId).first<{ client_role: string; can_submit: number; can_approve: number }>(),
+    env.DB.prepare("SELECT from_status, to_status FROM workflow_transitions WHERE organization_id = ? AND actor_role = ? AND enabled = 1")
+      .bind(organizationId, role).all<{ from_status: string; to_status: string }>(),
+    env.DB.prepare(`SELECT o.status, EXISTS(SELECT 1 FROM onboarding_records ob WHERE ob.organization_id=o.id AND ob.status='complete') AS onboarding_complete
+      FROM organizations o WHERE o.id=?`).bind(organizationId).first<{ status: string; onboarding_complete: number }>(),
+  ]);
+  return {
+    client: true,
+    canSubmit: membership?.client_role === "owner" || membership?.can_submit === 1,
+    canApprove: membership?.client_role === "owner" || membership?.can_approve === 1,
+    onboardingComplete: setup?.onboarding_complete === 1,
+    organizationPaused: setup?.status === "paused" || setup?.status === "closed",
+    transitions: new Set(transitions.results.map((transition) => `${transition.from_status}:${transition.to_status}`)),
+    services: new Map(),
+  };
+}
+
+async function shapeRequestForViewer(env: AppEnv["Bindings"], row: RequestRow, viewer: RequestViewer) {
+  let serviceAllowed = true;
+  if (viewer.client && row.status === "draft" && row.service_type?.trim()) {
+    if (!row.capacity_pool_id) serviceAllowed = false;
+    else {
+      const key = JSON.stringify([row.capacity_pool_id, row.project_id]);
+      let services = viewer.services.get(key);
+      if (!services) {
+        services = servicesForPool(env, row.organization_id, row.capacity_pool_id, row.project_id);
+        viewer.services.set(key, services);
+      }
+      serviceAllowed = (await services).some((name) => name.toLowerCase() === row.service_type?.trim().toLowerCase());
+    }
+  }
+  return shapeRequest(row, viewer, serviceAllowed);
+}
+
+function nextRequestAction(row: RequestRow, viewer: RequestViewer, serviceAllowed: boolean) {
+  const result = (owner: "client" | "studio" | "complete", label: string, kind: string | null = null, canAct = false, allowedDecisions: string[] = []) => ({ owner, label, kind, canAct, allowedDecisions });
+  const canReview = viewer.client && viewer.canApprove;
+  const decisions = (firstBrief: boolean) => canReview ? [
+    ...(firstBrief || viewer.transitions.has(`${row.status}:approved`) ? ["approved"] : []),
+    ...(viewer.transitions.has(`${row.status}:revision_requested`) ? ["revision_requested"] : []),
+  ] : [];
+  switch (row.status) {
+    case "draft":
+      if (viewer.client && !viewer.onboardingComplete) return result("client", "Complete onboarding and have your project manager review it before submitting");
+      if (viewer.client && (viewer.organizationPaused || row.pool_state === "paused")) return result("studio", "Your plan is paused; your project manager can help");
+      if (viewer.client && !serviceAllowed) return result("studio", "A studio admin needs to update the agreement's services");
+      if (viewer.client && viewer.canSubmit && !viewer.transitions.has(`${row.status}:submitted`)) return result("studio", "The studio needs to enable request submission");
+      return result("client", "Submit the request to your project manager", "submit_request", viewer.client && viewer.canSubmit && viewer.transitions.has(`${row.status}:submitted`));
+    case "needs_client_info":
+    case "waiting_on_client":
+      if (viewer.client && !viewer.onboardingComplete) return result("client", "Complete onboarding and have your project manager review it before sending this request");
+      if (viewer.client && viewer.canSubmit && !viewer.transitions.has(`${row.status}:submitted`)) return result("studio", "The studio needs to enable the return for review");
+      return result("client", "Provide the information your project manager requested", "provide_information", viewer.client && viewer.canSubmit && viewer.transitions.has(`${row.status}:submitted`));
+    case "brief_ready":
+      return row.pending_approval_kind === "first_brief"
+        ? result("client", "Review the brief", "review_brief", decisions(true).length > 0, decisions(true))
+        : result("studio", row.latest_brief_approval === "approved" ? "Your project manager will queue the request" : "Your project manager is preparing the brief");
+    case "client_review":
+      if (viewer.client && viewer.canApprove && row.pending_approval_kind === "deliverable" && decisions(false).length === 0)
+        return result("studio", "The studio needs to enable the review decisions");
+      return row.pending_approval_kind === "deliverable"
+        ? result("client", "Review the work", "review_deliverable", decisions(false).length > 0, decisions(false))
+        : result("studio", "Your project manager is checking the review");
+    case "submitted":
+    case "pm_review": return result("studio", "Your project manager is preparing the brief");
+    case "queued": return result("studio", "Your project manager will schedule the work");
+    case "in_progress":
+    case "internal_review": return result("studio", "Your studio team is working on the request");
+    case "revision_requested": return result("studio", "Your project manager is reviewing the requested changes");
+    case "approved": return result("studio", "Your project manager will close the request");
+    case "on_hold": return result("studio", "Your project manager will update you when work resumes");
+    case "delivered": return result("complete", "This request has been delivered");
+    case "cancelled": return result("complete", "This request was cancelled");
+    default: return result("studio", "Your project manager will provide the next update");
+  }
+}
+
+function shapeRequest(row: RequestRow, viewer: RequestViewer, serviceAllowed: boolean) {
   return {
     id: row.id,
     organizationId: row.organization_id,
@@ -791,7 +913,7 @@ function shapeRequest(row: RequestRow, clientView: boolean) {
     targetAt: row.target_at,
     clockPausedAt: row.clock_paused_at,
     status:
-      clientView && row.status === "internal_review"
+      viewer.client && row.status === "internal_review"
         ? "in_progress"
         : row.status,
     version: row.version,
@@ -805,6 +927,7 @@ function shapeRequest(row: RequestRow, clientView: boolean) {
     updatedAt: row.updated_at,
     laneNumber: row.lane_number,
     activeTaskCount: row.active_task_count,
+    nextAction: nextRequestAction(row, viewer, serviceAllowed),
   };
 }
 
@@ -815,8 +938,11 @@ async function getRequest(
 ) {
   return env.DB.prepare(
     `SELECT r.id, r.organization_id, r.project_id, p.name AS project_name, r.title, r.summary,
-      r.target_at,r.clock_paused_at,r.objective, r.service_type, r.status, r.version, r.priority, r.desired_timing, r.references_json, r.queue_position,
+      r.target_at,r.clock_paused_at,r.objective, r.service_type, r.status, r.version, r.priority, r.desired_timing, r.references_json, r.queue_position, r.capacity_pool_id,
+      (SELECT cp.state FROM capacity_pools cp WHERE cp.id=r.capacity_pool_id AND cp.organization_id=r.organization_id) AS pool_state,
       r.created_by, creator.display_name AS created_by_name, r.created_at, r.updated_at, a.lane_number,
+      (SELECT ap.approval_kind FROM approvals ap WHERE ap.organization_id = r.organization_id AND ap.request_id = r.id AND ap.state = 'pending' AND ap.submitted_version = r.version ORDER BY ap.created_at DESC LIMIT 1) AS pending_approval_kind,
+      (SELECT ap.state FROM approvals ap JOIN brief_versions b ON b.id = ap.brief_version_id AND b.organization_id = ap.organization_id WHERE ap.organization_id = r.organization_id AND ap.request_id = r.id AND ap.approval_kind = 'first_brief' ORDER BY b.version_number DESC LIMIT 1) AS latest_brief_approval,
       (SELECT COUNT(*) FROM specialist_tasks t WHERE t.organization_id = r.organization_id AND t.request_id = r.id AND t.status <> 'done') AS active_task_count
     FROM requests r JOIN projects p ON p.organization_id = r.organization_id AND p.id = r.project_id
     JOIN app_users creator ON creator.id = r.created_by
@@ -851,6 +977,8 @@ async function requestScopeClause(
 
 async function mapRequestError(c: Context<AppEnv>, error: unknown) {
   const message = String(error);
+  if (message.includes("approval_required_for_transition"))
+    return c.json({ error: "approval_required_for_transition" }, 409);
   if (message.includes("delivery_requires_completed_tasks"))
     return c.json({ error: "delivery_requires_completed_tasks" }, 409);
   if (message.includes("delivery_requires_client_approval"))

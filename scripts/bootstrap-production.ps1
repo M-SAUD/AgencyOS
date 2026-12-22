@@ -19,7 +19,8 @@ function Convert-SecureStringToPlainText([System.Security.SecureString]$Value) {
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 $secretPath = if ($Target -eq 'Local') { Join-Path $repositoryRoot '.dev.vars' } else { Join-Path $repositoryRoot '.secrets\production-bootstrap' }
 if ([string]::IsNullOrWhiteSpace($BaseUrl)) {
-  $BaseUrl = if ($Target -eq 'Local') { 'http://127.0.0.1:8787' } else { 'https://app.zellinkstudio.com' }
+  if ($Target -eq 'Local') { $BaseUrl = 'http://127.0.0.1:8787' }
+  else { throw 'Specify the verified HTTPS deployment origin with -BaseUrl.' }
 }
 $endpoint = [Uri]$BaseUrl
 if (-not $endpoint.IsAbsoluteUri -or $endpoint.UserInfo -or $endpoint.Query -or $endpoint.Fragment -or $endpoint.AbsolutePath -ne '/') {

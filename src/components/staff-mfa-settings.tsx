@@ -86,7 +86,7 @@ export function StaffMfaSettings() {
             </label>
           )}
           {secret && (
-            <p>In your authenticator, add a time-based account named Zellink Studio and enter this setup key <code>{secret}</code>.</p>
+            <p>In your authenticator, add a time-based account for your studio and enter this setup key <code>{secret}</code>.</p>
           )}
           {(secret || disabling) && (
             <label className="form-field">{disabling ? "Authenticator or recovery code" : "Six-digit authenticator code"}

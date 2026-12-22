@@ -169,6 +169,8 @@ function Sidebar({
   if (collapsible === "none") {
     return (
       <div
+        role="complementary"
+        aria-label="Workspace navigation"
         data-slot="sidebar"
         className={cn(
           "flex h-full w-(--sidebar-width) flex-col bg-sidebar text-sidebar-foreground",
@@ -195,6 +197,13 @@ function Sidebar({
             } as React.CSSProperties
           }
           side={side}
+          onCloseAutoFocus={(event) => {
+            const trigger = document.querySelector<HTMLElement>('[data-sidebar="trigger"]')
+            if (trigger) {
+              event.preventDefault()
+              trigger.focus()
+            }
+          }}
         >
           <SheetHeader className="sr-only">
             <SheetTitle>Sidebar</SheetTitle>
@@ -208,6 +217,8 @@ function Sidebar({
 
   return (
     <div
+      role="complementary"
+      aria-label="Workspace navigation"
       className="group peer hidden text-sidebar-foreground md:block"
       data-state={state}
       data-collapsible={state === "collapsed" ? collapsible : ""}

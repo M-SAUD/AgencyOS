@@ -1,4 +1,5 @@
 import { issueAccountToken } from "./studio";
+import { studioCalendar } from "./calendar";
 import { Hono } from "hono";
 import { z } from "zod";
 import { activeAssignmentForRequest, canAccessOrganization, organizationRole } from "./authorization";
@@ -51,7 +52,10 @@ const createOrganizationSchema = z.object({
   name: z.string().trim().min(2).max(160),
   industry: z.string().trim().max(120).optional().default(""),
   websiteUrl: z.string().trim().url().max(500).optional().or(z.literal("")),
-  timezone: z.string().trim().max(100).optional().default("Asia/Colombo"),
+  timezone: z.preprocess((value) => value === null || value === "" ? undefined : value, z.string().trim().max(100).refine((timezone) => {
+    try { new Intl.DateTimeFormat("en", { timeZone: timezone }); return true; }
+    catch { return false; }
+  }).optional()),
   ownerEmail: z.string().trim().email().max(254),
   ownerDisplayName: z.string().trim().min(1).max(120),
   primaryPmUserId: z.string().min(1).max(100),
@@ -175,7 +179,7 @@ router.post("/api/admin/organizations", async (c) => {
       data.name,
       data.industry || null,
       data.websiteUrl || null,
-      data.timezone || null,
+      data.timezone || (await studioCalendar(c.env)).timezone,
     ),
     c.env.DB.prepare(
       `INSERT INTO memberships (organization_id, user_id, client_role, can_submit, can_approve, can_manage_members, can_manage_billing, invited_by)

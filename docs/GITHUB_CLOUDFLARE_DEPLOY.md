@@ -1,6 +1,6 @@
 # GitHub to Cloudflare deploy setup
 
-**Priority: High. Status checked December 3, 2026: GitHub push is current; Cloudflare deploy is still pending.** `M-SAUD/AgencyOS` `main` is synchronized with the local branch and includes the app work from `b3b410d`. Cloudflare still serves Worker version `5d21b8fa-f66f-4875-9e49-9ebf59e8fd9c` from December 1; `/api/auth/status` returns 404 and `/api/health` reports uploads disabled. The Workers Builds connection and its latest build result still need confirmation in the Cloudflare dashboard. Complete or verify the connection steps below.
+**Priority: High. Status checked December 22, 2026: direct Wrangler deployment is current; Git-triggered Workers Builds remains unverified.** Production runs Worker version `9e6bc064-69d8-4f41-85be-04fe4a5ab55e`; health and signed-out auth probes pass. The [workflow tracker](WORKFLOW_IMPROVEMENT_TRACKER.md#current-production-check) records the current release, migrations and remaining checks. The setup steps below remain the procedure for connecting the existing Worker to GitHub; verify the current repository state and Cloudflare project before changing the connection.
 
 Cloudflare's official guides: [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/), [GitHub integration](https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/github-integration/) and [Build configuration](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/).
 
@@ -9,7 +9,7 @@ Cloudflare's official guides: [Workers Builds](https://developers.cloudflare.com
 1. Sign in to GitHub with an account that can write to the intended Zellink repository. Ask the owner to grant access if needed. Do not push this project to an unrelated personal repository.
 2. Review the worktree and commit only the files approved for release. Keep .dev.vars, .secrets, D1 exports, passwords, API tokens and private files out of Git.
 3. Sign in to the Cloudflare account for app.zellinkstudio.com.
-4. Open Workers & Pages, select the existing zellink-studio Worker, then Settings â†’ Builds â†’ Connect.
+4. Open Workers & Pages, select the existing zellink-studio Worker, then **Settings → Builds → Connect**.
 5. Authorize the Cloudflare GitHub App for the Zellink repository and select the team's protected production branch.
 6. Set the root directory to the repository root and use these build settings:
 

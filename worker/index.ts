@@ -12,7 +12,10 @@ import { routeProduction } from "./production";
 import { routeRequests } from "./requests";
 import { deliverBrowserPush, routeBrowserPush } from "./web-push";
 import { routeDataRequests } from "./data-requests";
+import { routeTimeTracking } from "./time-tracking";
+import { routeMarketing } from "./marketing";
 import { runAutomationJob } from "./automation-jobs";
+import { marketingEnabled, marketingSiteOrigin, publicStudioIdentity } from "./studio-identity";
 import type { AppEnv } from "./types";
 
 const app = new Hono<AppEnv>();
@@ -47,11 +50,47 @@ app.use("/api/*", async (c, next) => {
   });
 });
 
-app.use("/api/*", loadActor);
-app.use("/api/*", enforcePasswordChange);
+const publicMarketingPaths = new Set([
+  "/api/marketing/config",
+  "/api/marketing/leads",
+  "/api/marketing/confirm",
+  "/api/marketing/brevo-webhook",
+]);
+const marketingFormPaths = new Set(["/api/marketing/config", "/api/marketing/leads"]);
+
 app.use("/api/*", async (c, next) => {
-  if (["GET", "HEAD", "OPTIONS"].includes(c.req.method)) return next();
+  if ((c.req.path.startsWith("/api/marketing/") || c.req.path.startsWith("/api/admin/marketing/")) && !marketingEnabled(c.env))
+    return c.json({ error: "not_found" }, 404);
+  return next();
+});
+
+app.use("/api/*", async (c, next) => {
+  if (publicMarketingPaths.has(c.req.path)) return next();
+  return loadActor(c, next);
+});
+app.use("/api/*", async (c, next) => {
+  if (publicMarketingPaths.has(c.req.path)) return next();
+  return enforcePasswordChange(c, next);
+});
+app.use("/api/*", async (c, next) => {
   const origin = c.req.header("Origin");
+  if (marketingFormPaths.has(c.req.path)) {
+    const allowedOrigin = marketingSiteOrigin(c.env);
+    const approved = allowedMarketingOrigin(origin, allowedOrigin, c.env.APP_MODE);
+    if (!approved || !origin) return c.json({ error: "origin_not_allowed" }, 403);
+    c.header("Access-Control-Allow-Origin", origin);
+    c.header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    c.header("Access-Control-Allow-Headers", "content-type");
+    c.header("Access-Control-Max-Age", "600");
+    c.header("Vary", "Origin");
+    if (c.req.method === "OPTIONS") return c.body(null, 204);
+    return next();
+  }
+  // Confirmation links and the bearer-authenticated webhook are intentionally
+  // cross-origin public routes. Their own single-use token / bearer check is
+  // the authorization boundary.
+  if (publicMarketingPaths.has(c.req.path)) return next();
+  if (["GET", "HEAD", "OPTIONS"].includes(c.req.method)) return next();
   if (origin) {
     try {
       const source = new URL(origin);
@@ -73,6 +112,7 @@ app.get("/api/health", (c) => c.json({
   mode: c.env.APP_MODE,
   fileUploadsEnabled: c.env.FILE_UPLOADS_ENABLED !== "false",
 }));
+app.get("/api/branding", (c) => c.json(publicStudioIdentity(c.env)));
 
 routeAuth(app);
 routeCommerce(app);
@@ -87,8 +127,19 @@ routeClientChecklist(app);
 routeBrowserPush(app);
 routeDataRequests(app);
 routeFiles(app);
+routeMarketing(app);
+routeTimeTracking(app);
 
 app.all("/api/*", (c) => c.json({ error: "not_found" }, 404));
+app.get("/manifest.webmanifest", (c) => {
+  const brand = publicStudioIdentity(c.env);
+  return c.json({
+    id: "/", name: brand.name, short_name: brand.shortName,
+    start_url: "/app/overview", scope: "/", display: "standalone",
+    background_color: "#f8f6fc", theme_color: "#663cb0",
+    icons: [{ src: brand.logoPath || "/studio-icon.svg", sizes: "any" }],
+  }, 200, { "Content-Type": "application/manifest+json", "Cache-Control": "no-store" });
+});
 app.all("*", async (c) => c.env.ASSETS.fetch(c.req.raw));
 
 app.onError((error, c) => {
@@ -107,6 +158,12 @@ app.onError((error, c) => {
 function safeRouteTemplate(route: string): string {
   if (!route.startsWith("/api/") || route.length > 200) return "/api/unmatched";
   return route.replace(/:([A-Za-z0-9_]+)(?:\{[^}]*\})?/gu, ":$1");
+}
+
+function allowedMarketingOrigin(origin: string | undefined, canonical: string, mode: string): boolean {
+  if (origin === canonical) return true;
+  if (mode !== "development") return false;
+  return origin === "http://localhost:4321" || origin === "http://127.0.0.1:4321";
 }
 
 export default {

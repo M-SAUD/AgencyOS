@@ -19,5 +19,5 @@
     "paths": { "@/*": ["./src/*"] },
     "types": ["vite/client"]
   },
-  "include": ["src"]
+  "include": ["src", "test/onboarding-actions.test.ts", "test/onboarding-render.test.ts", "test/client-view-states.test.ts"]
 }

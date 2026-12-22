@@ -17,19 +17,23 @@ The notification audiences below were confirmed by the Zellink owner. “Yes” 
 
 ## What is still pending
 
-- The event-to-recipient email rules above are approved but not yet implemented as a single auditable notification policy. The current outbox handles account messages, invoices, reports/reminders and Slack events; it does not cover this complete matrix.
-- Browser push infrastructure and preferences exist, but each event must be connected to the same audience rules and verified for multiple active devices, unsubscribed sessions and disabled users.
+- The deployed Worker writes in-app notifications and idempotent email outbox entries in the same D1 batch as request/task transitions: request submitted, information requested, brief ready, deliverable shared, client decision, task assigned or returned, task blocked, and request delivered. Recipient selection checks current membership, assignment and pending approval; the email sender rechecks access and request version before sending.
+- Invoice-issued and payment-recorded alerts are also deployed. Invoice issuance and payment recording append the notification records to the same D1 batch as the financial change. Email goes to the current client billing email; the outbox sender rechecks that address and an active owner or billing manager still exists. In-app alerts go to active owners and billing managers. The inbox API and push scheduler recheck current billing access, so old billing alerts stop appearing or sending after permission is revoked. The request/task and billing changes are deployed; production recipient and provider delivery checks remain pending.
+- Member permission changes now add in-app alerts and idempotent email outbox entries in the same D1 batch as the permission update. Recipients follow the approved matrix: the active workspace owner and active Zellink admins. The changed member is not a recipient. The inbox filters by organization access, the email sender rechecks the current owner/admin role, and browser push uses the existing generic alert delivery. This change is deployed; live recipient delivery still needs verification.
+- Existing browser push reads unread in-app notifications and sends generic device text. The deployed request/task and billing records feed that path, but configured-device delivery and recipient behavior have not been verified against the live Worker.
+- Billing coverage remains partial: scheduled invoice-overdue reminders already exist, but payment-failure events do not exist because payments are recorded manually without a payment provider. Task-overdue alerts also remain undefined because tasks do not currently have due dates.
+- Invitation emails use the existing account-mail path. Workspace owner/admin notifications for invitations are not wired. Task-overdue notifications also remain undefined because tasks do not currently have due dates.
 - Cloudflare Email Service needs a verified sending domain, sender address and a real delivery test. Free sends are limited to verified destination addresses. Sending to normal client addresses needs Workers Paid. Current Paid includes 3,000 outbound messages per account each month, then $0.35 per 1,000.
 - Zellink must decide whether failed email deliveries should also generate an in-app admin alert, and whether duplicate status changes should be grouped into a daily digest. Until decided, use one email per distinct event and deduplicate by event ID.
 - Configure the email sender and test a PM, client, specialist, billing contact and workspace owner before using real client data.
 
-## Delivery rules to implement
+## Delivery rules
 
-1. Create one notification event from the authoritative database transition, not from a browser click.
-2. Resolve recipients using current request assignment, organization membership, billing contact and permissions at send time.
+1. Create each notification from the authoritative database transition, not from a browser click.
+2. Resolve recipients using current request assignment, organization membership, billing contact and permissions; recheck access at send time.
 3. Skip disabled users and users who no longer have access. Do not include private/internal task details in client messages.
 4. Use one idempotency key per event and recipient so retries do not create a new logical alert.
-5. Keep email and browser-push delivery status separate; a push subscription failure must not cancel email.
+5. Keep email and browser-push delivery independent; a push subscription failure must not cancel email.
 6. Add preference controls only after default, required billing/security notices and admin policy are decided.
 
 Cloudflare Email Service’s current limits are documented at [Cloudflare Email Service pricing](https://developers.cloudflare.com/email-service/platform/pricing/) and [limits](https://developers.cloudflare.com/email-service/platform/limits/).

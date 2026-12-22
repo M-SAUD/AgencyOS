@@ -2,12 +2,15 @@ import { useEffect, useState } from "react";
 import { ArrowRight, Sparkles, X } from "lucide-react";
 
 export function StaffQuickStart({ userId, role }: { userId: string; role: "pm" | "specialist" }) {
-  const key = `zellink:staff-quick-start:${userId}:${role}`;
+  const key = `studio:staff-quick-start:${userId}:${role}`;
+  const legacyKey = `zellink:staff-quick-start:${userId}:${role}`;
   const [visible, setVisible] = useState(false);
   useEffect(() => {
-    try { setVisible(localStorage.getItem(key) !== "dismissed"); }
+    try {
+      setVisible(localStorage.getItem(key) !== "dismissed" && localStorage.getItem(legacyKey) !== "dismissed");
+    }
     catch { setVisible(true); }
-  }, [key]);
+  }, [key, legacyKey]);
   if (!visible) return null;
   const isPm = role === "pm";
   return (

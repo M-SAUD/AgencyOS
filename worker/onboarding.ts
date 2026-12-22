@@ -23,6 +23,7 @@ const checklistSchema = z.record(z.string().max(100), z.boolean()).refine(
 );
 const updateSchema = z.object({
   answers: objectSchema.optional(),
+  expectedAnswers: objectSchema.optional(),
   checklist: checklistSchema.optional(),
   submit: z.boolean().optional().default(false),
 });
@@ -161,10 +162,17 @@ router.put("/api/orgs/:organizationId/onboarding", async (c) => {
   const clientRole = role === "client_owner" || role === "client_member";
   if (clientRole && parsed.data.checklist) return c.json({ error: "checklist_is_pm_managed" }, 403);
   if (role === "specialist") return c.json({ error: "forbidden" }, 403);
+  if (clientRole && ["submitted", "pm_review", "complete"].includes(current.status)) {
+    return c.json({ error: "onboarding_already_submitted" }, 409);
+  }
   if (clientRole && role === "client_member") {
     const membership = await c.env.DB.prepare(`SELECT can_submit FROM memberships WHERE organization_id = ? AND user_id = ?`)
       .bind(organizationId, actor.id).first<{ can_submit: number }>();
     if (membership?.can_submit !== 1) return c.json({ error: "request_permission_required" }, 403);
+  }
+  if (parsed.data.expectedAnswers !== undefined &&
+      JSON.stringify(parsed.data.expectedAnswers) !== JSON.stringify(JSON.parse(current.answers_json))) {
+    return c.json({ error: "onboarding_changed_or_stale" }, 409);
   }
 
   const answers = parsed.data.answers ?? JSON.parse(current.answers_json) as Record<string, unknown>;
@@ -174,21 +182,24 @@ router.put("/api/orgs/:organizationId/onboarding", async (c) => {
     : savedChecklist;
   const status = clientRole && parsed.data.submit ? "submitted" :
     clientRole && parsed.data.answers !== undefined ? "in_progress" :
-    role === "pm" && parsed.data.checklist ? "pm_review" :
+    !clientRole && parsed.data.answers !== undefined && current.status === "pm_review" && !(role === "pm" && parsed.data.checklist) ? "submitted" :
+    role === "pm" && parsed.data.checklist && ["submitted", "pm_review"].includes(current.status) ? "pm_review" :
     current.status === "not_started" ? "in_progress" : current.status;
   const submittedAt = parsed.data.submit && clientRole;
   const reviewedByPm = role === "pm" && Boolean(parsed.data.checklist);
-  await c.env.DB.batch([
+  const results = await c.env.DB.batch([
     c.env.DB.prepare(`UPDATE onboarding_records SET answers_json = ?, checklist_json = ?, status = ?,
       reviewed_by = CASE WHEN ? THEN ? ELSE NULL END,
       reviewed_at = CASE WHEN ? THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') ELSE NULL END,
-      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE organization_id = ?`)
+      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      WHERE organization_id = ? AND answers_json = ? AND checklist_json = ? AND status = ?`)
       .bind(JSON.stringify(answers), JSON.stringify(checklist), status, reviewedByPm ? 1 : 0, actor.id,
-        reviewedByPm ? 1 : 0, organizationId),
+        reviewedByPm ? 1 : 0, organizationId, current.answers_json, current.checklist_json, current.status),
     c.env.DB.prepare(`INSERT INTO audit_events (id, actor_user_id, organization_id, action, subject_type, subject_id, reason, client_visible)
-      SELECT ?, ?, ?, 'onboarding_updated', 'onboarding', id, ?, ? FROM onboarding_records WHERE organization_id = ?`)
+      SELECT ?, ?, ?, 'onboarding_updated', 'onboarding', id, ?, ? FROM onboarding_records WHERE organization_id = ? AND changes() = 1`)
       .bind(newId(), actor.id, organizationId, submittedAt ? "Client submitted onboarding details" : "Onboarding details updated", submittedAt ? 1 : 0, organizationId),
   ]);
+  if (results[0].meta.changes !== 1) return c.json({ error: "onboarding_changed_or_stale" }, 409);
   return c.json({ onboarding: { status, answers, checklist } });
 });
 
@@ -200,8 +211,8 @@ router.post("/api/orgs/:organizationId/onboarding/complete", async (c) => {
   if (!role) return c.json({ error: "not_found" }, 404);
   if (!(role === "pm" || role === "admin" || role === "super_admin")) return c.json({ error: "forbidden" }, 403);
 
-  const record = await c.env.DB.prepare(`SELECT status, checklist_json FROM onboarding_records WHERE organization_id = ?`)
-    .bind(organizationId).first<{ status: string; checklist_json: string }>();
+  const record = await c.env.DB.prepare(`SELECT status, answers_json, checklist_json FROM onboarding_records WHERE organization_id = ?`)
+    .bind(organizationId).first<{ status: string; answers_json: string; checklist_json: string }>();
   if (!record) return c.json({ error: "onboarding_not_found" }, 404);
   if (record.status === "complete") return c.json({ onboarding: { status: "complete", organizationId } });
   const checklist = JSON.parse(record.checklist_json) as Record<string, boolean>;
@@ -210,24 +221,26 @@ router.post("/api/orgs/:organizationId/onboarding/complete", async (c) => {
     return c.json({ error: "onboarding_checklist_incomplete", incompleteItems }, 409);
   }
 
-  const completed = await c.env.DB.prepare(`UPDATE onboarding_records SET status = 'complete', reviewed_by = ?,
-    reviewed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-    WHERE organization_id = ? AND status = 'pm_review' AND checklist_json = ?`)
-    .bind(actor.id, organizationId, record.checklist_json).run();
-  if (completed.meta.changes !== 1) return c.json({ error: "onboarding_changed_or_stale" }, 409);
-
-  await c.env.DB.batch([
-    c.env.DB.prepare(`UPDATE organizations SET status = 'active' WHERE id = ? AND status = 'onboarding'`)
-      .bind(organizationId),
+  const eventId = newId();
+  const results = await c.env.DB.batch([
+    c.env.DB.prepare(`UPDATE onboarding_records SET status = 'complete', reviewed_by = ?,
+      reviewed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      WHERE organization_id = ? AND status = 'pm_review' AND checklist_json = ? AND answers_json = ?`)
+      .bind(actor.id, organizationId, record.checklist_json, record.answers_json),
     c.env.DB.prepare(`INSERT INTO audit_events (id, actor_user_id, organization_id, action, subject_type, subject_id, reason, client_visible)
       SELECT ?, ?, ?, 'onboarding_completed', 'organization', ?, 'Project manager completed the reviewed onboarding checklist', 1
-      WHERE EXISTS (SELECT 1 FROM onboarding_records WHERE organization_id = ? AND status = 'complete' AND reviewed_by = ?)`)
-      .bind(newId(), actor.id, organizationId, organizationId, organizationId, actor.id),
+      WHERE changes() = 1`)
+      .bind(eventId, actor.id, organizationId, organizationId),
+    c.env.DB.prepare(`UPDATE organizations SET status = 'active' WHERE id = ? AND status = 'onboarding'
+      AND EXISTS (SELECT 1 FROM audit_events WHERE id=?)`)
+      .bind(organizationId, eventId),
     c.env.DB.prepare(`INSERT OR IGNORE INTO notifications (id, user_id, organization_id, event_key, title, body)
-      SELECT ?, m.user_id, ?, 'onboarding:complete', 'Onboarding complete', 'Your project manager has completed the onboarding checklist.'
-      FROM memberships m WHERE m.organization_id = ? AND m.user_id <> ?`)
-      .bind(newId(), organizationId, organizationId, actor.id),
+      SELECT lower(hex(randomblob(16))), m.user_id, ?, 'onboarding:' || ? || ':complete', 'Onboarding complete', 'Your project manager has completed the onboarding checklist.'
+      FROM memberships m JOIN app_users u ON u.id=m.user_id AND u.disabled_at IS NULL
+      WHERE m.organization_id = ? AND m.user_id <> ? AND EXISTS (SELECT 1 FROM audit_events WHERE id=?)`)
+      .bind(organizationId, organizationId, organizationId, actor.id, eventId),
   ]);
+  if (results[0].meta.changes !== 1) return c.json({ error: "onboarding_changed_or_stale" }, 409);
   return c.json({ onboarding: { status: "complete", organizationId } });
 });
 

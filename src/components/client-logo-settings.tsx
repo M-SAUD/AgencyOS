@@ -54,7 +54,7 @@ export function ClientLogoSettings({ org, name }: { org: string; name: string })
         <div><span className="eyebrow">CLIENT IDENTITY</span><h3>Workspace logo</h3></div>
         {busy ? <LoaderCircle className="spin" size={17} aria-label="Saving" /> : <ImagePlus size={17} aria-hidden="true" />}
       </div>
-      <p>Admins manage the logo. Client workspaces use Zellink’s shared color theme.</p>
+      <p>Admins manage the logo. Client workspaces use the studio's shared color theme.</p>
       {logo.logoUrl && <img className="client-logo-preview" src={logo.logoUrl} alt={`${name} logo`} />}
       <div className="client-logo-actions">
         <label className="client-logo-upload-button">

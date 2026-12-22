@@ -1,4 +1,4 @@
-import { useState, useEffect, type FormEvent } from "react";
+import { useState, useEffect, useRef, type FormEvent } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { studioApi } from "@/lib/studio-api";
 import { Button } from "./ui/button";
@@ -17,8 +17,10 @@ export function RequestWizard({
 }: {
   organizationId?: string;
   projects: { id: string; name: string }[];
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => Promise<void>;
 }) {
+  const [saving, setSaving] = useState(false);
+  const submitting = useRef(false);
   const [step, setStep] = useState(0),
     [values, setValues] = useState<Record<string, string>>({
       priority: "normal",
@@ -87,7 +89,7 @@ export function RequestWizard({
       return;
     }
     if (step === 0 && !services.includes(values.serviceType)) {
-      setError(services.length ? "Choose a service included in the agreement." : "Ask your PM to configure services for this agreement.");
+      setError(services.length ? "Choose a service included in the agreement." : "No services are listed on this agreement. Ask a studio admin to update its service scope.");
       return;
     }
     if (
@@ -118,7 +120,16 @@ export function RequestWizard({
         if (step !== 3) {
           e.preventDefault();
           next();
-        } else onSubmit(e);
+        } else {
+          e.preventDefault();
+          if (submitting.current) return;
+          submitting.current = true;
+          setSaving(true);
+          void onSubmit(e).finally(() => {
+            submitting.current = false;
+            setSaving(false);
+          });
+        }
       }}
     >
       <ol className="wizard-progress" aria-label="Request steps">
@@ -138,7 +149,7 @@ export function RequestWizard({
       ))}
       <AnimatePresence mode="wait" initial={false}>
         <motion.div
-          className="wizard-panel"
+          className={step === 0 ? "wizard-panel request-intake-fields" : "wizard-panel"}
           key={step}
           initial={reduced ? false : { opacity: 0.6, x: 12 }}
           animate={{ opacity: 1, x: 0 }}
@@ -193,7 +204,7 @@ export function RequestWizard({
               {!projects.length && (
                 <p>Create a project first, or ask your PM to create one.</p>
               )}
-              <label className="form-field">
+              <label className="form-field request-title-field">
                 Request title
                 <Input
                   value={values.title ?? ""}
@@ -218,7 +229,7 @@ export function RequestWizard({
                   </select>
               </label>
               {selectedAgreement && !services.length && (
-                <p className="studio-notice">Ask your PM to configure services for this agreement.</p>
+                <p className="studio-notice">No services are listed on this agreement. Ask a studio admin to update its service scope.</p>
               )}
               <label className="form-field">
                 Priority
@@ -299,7 +310,7 @@ export function RequestWizard({
         <Button
           type="button"
           variant="outline"
-          disabled={step === 0}
+          disabled={step === 0 || saving}
           onClick={() => setStep((s) => s - 1)}
         >
           Back
@@ -310,10 +321,10 @@ export function RequestWizard({
           </Button>
         ) : (
           <>
-            <Button type="submit" name="submit" value="false" variant="outline">
+            <Button type="submit" name="submit" value="false" variant="outline" disabled={saving}>
               Save draft
             </Button>
-            <Button type="submit" name="submit" value="true">
+            <Button type="submit" name="submit" value="true" disabled={saving}>
               Submit request
             </Button>
           </>

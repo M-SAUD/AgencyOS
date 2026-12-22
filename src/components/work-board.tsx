@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { ArrowUpRight, Clock3, GripVertical } from "lucide-react";
+import type { Request } from "../app-types";
 import { useSearchParams } from "react-router-dom";
 import {
   DndContext,
@@ -20,6 +22,8 @@ import {
 } from "./ui/dialog";
 import { Textarea } from "./ui/textarea";
 import { Input } from "./ui/input";
+import { Kanban, KanbanBoard, KanbanColumn, KanbanColumnContent, KanbanItem, KanbanItemHandle } from "./ui/kanban";
+import { ApiError, api, humanError, json } from "./app-utils";
 import { studioApi } from "@/lib/studio-api";
 import { TaskAssignees, TaskProgressCard, type TaskMember } from "./ui/task-progress-card";
 import { StaffQuickStart } from "./staff-quick-start";
@@ -31,6 +35,10 @@ type Work = {
   request_id: string;
   organization_name?: string;
   request_title?: string;
+  request_summary?: string;
+  objective?: string;
+  approved_brief?: string | null;
+  latest_feedback?: string | null;
   internal_scope?: string;
   block_reason?: string | null;
   version?: number;
@@ -39,6 +47,7 @@ type Work = {
   request_priority?: string;
 };
 const columns = [
+  ["unassigned", "Unassigned"],
   ["assigned", "Assigned"],
   ["in_progress", "In progress"],
   ["blocked", "Blocked"],
@@ -47,74 +56,35 @@ const columns = [
 ];
 const label = (s: string) => s.replaceAll("_", " ");
 const canSeeTaskProgress = (role: string) => ["pm", "admin", "super_admin"].includes(role);
-function TaskCard({
-  task,
-  role,
-  onMove,
-  onOpen,
-}: {
-  task: Work;
-  role: string;
-  onMove: (task: Work, status: string) => void;
-  onOpen: () => void;
-}) {
-  const drag = useDraggable({ id: task.id, disabled: task.status === "done" });
+function taskOptions(task: Work, role: string) {
   const allowed: Record<string, string[]> = {
-    assigned: ["in_progress", "blocked"],
+    assigned: ["in_progress", "internal_review", "blocked"],
     in_progress: ["internal_review", "blocked"],
     blocked: ["in_progress"],
-    internal_review:
-      role === "specialist" ? ["in_progress"] : ["in_progress", "done"],
-    done: [],
+    internal_review: role === "specialist" ? ["in_progress"] : ["in_progress", "done"],
   };
+  return allowed[task.status] ?? [];
+}
+
+function TaskCard({ task, role, onOpen }: { task: Work; role: string; onOpen: () => void }) {
+  const canMove = taskOptions(task, role).length > 0;
+  const drag = useDraggable({ id: task.id, disabled: !canMove });
   return (
     <article
-      className="kanban-card"
+      className="kanban-card !flex-row !items-start !gap-1 !p-2"
       ref={drag.setNodeRef}
-      style={{
-        transform: CSS.Translate.toString(drag.transform),
-        opacity: drag.isDragging ? 0.5 : 1,
-      }}
+      style={{ transform: CSS.Translate.toString(drag.transform), opacity: drag.isDragging ? 0.6 : 1 }}
     >
-      <div className="board-card-top">
-        <span className="status-chip">{label(task.status)}</span>
-        <button
-          type="button"
-          className="drag-handle"
-          aria-label={`Move ${task.title}`}
-          {...drag.listeners}
-          {...drag.attributes}
-        >
-          Move
-        </button>
-      </div>
-      <small>
-        {task.organization_name} · {task.request_title}
-      </small>
-      <h3>{task.title}</h3>
-      {canSeeTaskProgress(role) && <TaskAssignees members={task.assignees} />}
-      {task.internal_scope && <p>{task.internal_scope}</p>}
-      {task.block_reason && <p className="block-reason">{task.block_reason}</p>}
-      <button className="text-button" onClick={onOpen}>
-        Open request files and details
+      <button type="button" className="grid min-w-0 flex-1 gap-1 rounded-md p-2 text-left hover:bg-muted/70 focus-visible:outline-ring" onClick={onOpen}>
+        <span className="break-words text-sm font-semibold">{task.title}</span>
+        <small className="break-words">{[task.organization_name, task.request_title].filter(Boolean).join(" · ")}</small>
       </button>
-      {task.review_url && <a href={task.review_url} target="_blank" rel="noreferrer">Open submitted Figma link</a>}
-      {role === "specialist" && ["assigned", "in_progress"].includes(task.status) && (
-        <Button type="button" onClick={() => onMove(task, "internal_review")}>Submit for PM review</Button>
-      )}
-      <select
-        aria-label={`Change status of ${task.title}`}
-        value=""
-        onChange={(e) => onMove(task, e.target.value)}
-      >
-        <option value="">Change status…</option>
-        {(allowed[task.status] ?? []).map((s) => (
-          <option key={s} value={s}>{s === "internal_review" ? "Submit for PM review" : label(s)}</option>
-        ))}
-      </select>
+      {canMove && <button type="button" className="drag-handle touch-none" aria-label={`Move ${task.title}`}
+        {...drag.listeners} {...drag.attributes}><GripVertical size={15} /></button>}
     </article>
   );
 }
+
 function Column({
   id,
   title,
@@ -150,12 +120,14 @@ export function TaskBoard({
   userId,
   onRefresh,
   onOpen,
+  onTrackTime,
 }: {
   tasks: Work[];
   role: string;
   userId: string;
   onRefresh: () => Promise<void>;
   onOpen: (id: string, org: string) => void;
+  onTrackTime?: (taskId: string, organizationId: string) => void;
 }) {
   const [params, setParams] = useSearchParams();
   const showProgress = canSeeTaskProgress(role) && params.get("view") === "progress";
@@ -165,6 +137,8 @@ export function TaskBoard({
     else next.delete("view");
     setParams(next);
   };
+  const [openTaskId, setOpenTaskId] = useState<string | null>(null);
+  const openTask = tasks.find((task) => task.id === openTaskId);
   const [error, setError] = useState(""),
     [pending, setPending] = useState<{ task: Work; status: string } | null>(
       null,
@@ -204,7 +178,7 @@ export function TaskBoard({
     }
   };
   const move = (task: Work, status: string) => {
-    if (busy || !status || status === task.status) return;
+    if (busy || !taskOptions(task, role).includes(status)) return;
     setError("");
     if (status === "blocked" || status === "internal_review" || ["admin", "super_admin"].includes(role)) {
       setPending({ task, status });
@@ -239,7 +213,7 @@ export function TaskBoard({
           {error}
         </div>
       )}
-      {showProgress ? <TaskProgressView tasks={tasks} onOpen={onOpen} /> : <DndContext sensors={sensors} onDragEnd={drop}>
+      {showProgress ? <TaskProgressView tasks={tasks} onOpen={onOpen} onTaskOpen={setOpenTaskId} /> : <DndContext sensors={sensors} onDragEnd={drop}>
         <div className="kanban-board task-kanban">
           {columns.map(([id, title]) => (
             <Column
@@ -255,14 +229,54 @@ export function TaskBoard({
                     key={t.id}
                     task={t}
                     role={role}
-                    onMove={move}
-                    onOpen={() => onOpen(t.request_id, t.organization_id)}
+                    onOpen={() => setOpenTaskId(t.id)}
                   />
                 ))}
             </Column>
           ))}
         </div>
       </DndContext>}
+      <Dialog open={Boolean(openTask)} onOpenChange={(open) => { if (!open) setOpenTaskId(null); }}>
+        {openTask && <DialogContent className="studio-dialog max-h-[90dvh] overflow-y-auto">
+          <DialogTitle className="break-words">{openTask.title}</DialogTitle>
+          <DialogDescription>{[openTask.organization_name, openTask.request_title].filter(Boolean).join(" · ") || "Task details"}</DialogDescription>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="status-chip">{columns.find(([key]) => key === openTask.status)?.[1] ?? label(openTask.status)}</span>
+            {canSeeTaskProgress(role) && <TaskAssignees members={openTask.assignees} />}
+          </div>
+          <dl className="grid gap-3 rounded-lg border p-3">
+            {([
+              ["Production instructions", openTask.internal_scope],
+              ["Request summary", openTask.request_summary],
+              ["Objective", openTask.objective],
+              ["Approved brief", openTask.approved_brief],
+              ["Latest client feedback", openTask.latest_feedback],
+              ["Block reason", openTask.block_reason],
+            ] as const).filter(([, value]) => value).map(([title, value]) => <div key={title}>
+              <dt className="text-sm font-semibold">{title}</dt>
+              <dd className="mt-1 whitespace-pre-wrap break-words text-sm text-muted-foreground">{value}</dd>
+            </div>)}
+            {openTask.review_url && <div><dt className="text-sm font-semibold">Submitted work</dt><dd><a className="text-sm underline" href={openTask.review_url} target="_blank" rel="noreferrer">Open Figma link</a></dd></div>}
+            {!openTask.internal_scope && !openTask.request_summary && !openTask.objective && !openTask.approved_brief && !openTask.latest_feedback && !openTask.block_reason && !openTask.review_url &&
+              <div className="text-sm text-muted-foreground">Open the parent request for files and history.</div>}
+          </dl>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => {
+              setOpenTaskId(null);
+              onOpen(openTask.request_id, openTask.organization_id);
+            }}>Open request <ArrowUpRight size={14} /></Button>
+            {onTrackTime && <Button variant="outline" onClick={() => {
+              setOpenTaskId(null);
+              onTrackTime(openTask.id, openTask.organization_id);
+            }}>Log time <Clock3 size={14} /></Button>}
+            {taskOptions(openTask, role).map((status) => <Button key={status} variant={status === "internal_review" ? "default" : "outline"}
+              disabled={busy} onClick={() => {
+                setOpenTaskId(null);
+                move(openTask, status);
+              }}>{status === "internal_review" ? "Submit for PM review" : status === "done" ? "Mark done" : status === "blocked" ? "Mark blocked" : "Move to in progress"}</Button>)}
+          </div>
+        </DialogContent>}
+      </Dialog>
       <Dialog
         open={Boolean(pending)}
         onOpenChange={(v) => {
@@ -318,7 +332,7 @@ export function TaskBoard({
   );
 }
 
-function TaskProgressView({ tasks, onOpen }: { tasks: Work[]; onOpen: (id: string, org: string) => void }) {
+function TaskProgressView({ tasks, onOpen, onTaskOpen }: { tasks: Work[]; onOpen: (id: string, org: string) => void; onTaskOpen: (id: string) => void }) {
   if (!tasks.length) return <p className="board-empty">No tasks to track yet.</p>;
   const groups = new Map<string, Work[]>();
   for (const task of tasks) {
@@ -331,7 +345,7 @@ function TaskProgressView({ tasks, onOpen }: { tasks: Work[]; onOpen: (id: strin
       {Array.from(groups, ([requestId, group]) => {
         const first = group[0]!;
         return <TaskProgressCard key={requestId} title={first.request_title ?? "Request"} organization={first.organization_name ?? ""}
-          priority={first.request_priority} tasks={group} onOpen={() => onOpen(requestId, first.organization_id)} />;
+          priority={first.request_priority} tasks={group} onOpen={() => onOpen(requestId, first.organization_id)} onTaskOpen={onTaskOpen} />;
       })}
     </section>
   );
@@ -340,17 +354,20 @@ function TaskProgressView({ tasks, onOpen }: { tasks: Work[]; onOpen: (id: strin
 export function RequestBoard({
   requests,
   onOpen,
+  onReorder,
+  onRefresh,
+  canManage,
 }: {
-  requests: {
-    id: string;
-    title: string;
-    status: string;
-    projectName: string;
-    priority: string;
-    laneNumber: number | null;
-  }[];
-  onOpen: (request: (typeof requests)[number]) => void;
+  requests: Request[];
+  onOpen: (request: Request) => void;
+  onReorder?: (requestId: string, targetIndex: number, organizationId: string) => void;
+  onRefresh: (organizationId: string) => Promise<void>;
+  canManage: boolean;
 }) {
+  const [pending, setPending] = useState<{request: Request; action: "queue" | "start" | "share" | "revise" | "deliver"; links: string[]} | null>(null);
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
   const groups = [
     {
       id: "intake",
@@ -380,28 +397,103 @@ export function RequestBoard({
       statuses: ["client_review", "revision_requested"],
     },
     {
-      id: "done",
-      title: "Reviewed and closed",
-      statuses: ["approved", "delivered", "cancelled"],
+      id: "approved",
+      title: "Approved",
+      statuses: ["approved"],
     },
+    { id: "done", title: "Closed", statuses: ["delivered", "cancelled"] },
   ];
+  const columns = Object.fromEntries(groups.map((group) => [
+    group.id,
+    requests.filter((request) => group.statuses.includes(request.status)).sort((a, b) =>
+      group.id === "queued" ? a.queuePosition - b.queuePosition : 0),
+  ]));
+  const move = async ({ event, activeContainer, overContainer, overIndex }: import("./ui/kanban").KanbanMoveEvent) => {
+    const request = requests.find((item) => item.id === String(event.active.id));
+    if (!request || busy) return;
+    setError("");
+    if (activeContainer === overContainer) {
+      if (activeContainer === "queued" && onReorder) {
+        const peers = columns.queued.filter((item) => item.organizationId === request.organizationId);
+        const target = columns.queued[overIndex];
+        if (!target) onReorder(request.id, peers.length - 1, request.organizationId);
+        else if (target.organizationId === request.organizationId) onReorder(request.id, peers.findIndex((item) => item.id === target.id), request.organizationId);
+      }
+      return;
+    }
+    if (!canManage) return;
+    const action =
+      request.status === "brief_ready" && overContainer === "queued" ? "queue" :
+      request.status === "queued" && overContainer === "progress" ? "start" :
+      request.status === "internal_review" && overContainer === "review" ? "share" :
+      request.status === "revision_requested" && overContainer === "progress" ? "revise" :
+      request.status === "approved" && overContainer === "done" ? "deliver" : null;
+    if (!action) {
+      setError("This move needs another workflow step. Open the request to see its available actions.");
+      return;
+    }
+    setBusy(true);
+    try {
+      let links: string[] = [];
+      if (action === "share") {
+        const base = `/api/orgs/${request.organizationId}/requests/${request.id}`;
+        const [latest, review] = await Promise.all([
+          api<{request: Request}>(base),
+          api<{reviewLinks: {url: string}[]}>(base + "/approvals"),
+        ]);
+        if (latest.request.version !== request.version) throw new ApiError(409, "request_changed_or_stale");
+        links = (review.reviewLinks ?? []).map((item) => item.url);
+      }
+      setReason("");
+      setPending({ request, action, links });
+    } catch (cause) {
+      setError(humanError(cause instanceof ApiError ? cause.code : "unexpected_error"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const confirmMove = async () => {
+    if (!pending || busy) return;
+    setBusy(true);
+    setError("");
+    const { request, action, links } = pending;
+    const base = `/api/orgs/${request.organizationId}/requests/${request.id}`;
+    try {
+      if (action === "start") await api(base + "/allocate", json("POST", { expectedVersion: request.version }));
+      else if (action === "share") {
+        const latest = await api<{request: Request}>(base);
+        if (latest.request.version !== request.version) throw new ApiError(409, "request_changed_or_stale");
+        await api(base + "/submit-deliverable", json("POST", { links, expectedVersion: request.version }));
+      } else await api(base + "/transition", json("POST", {
+        expectedVersion: request.version,
+        toStatus: action === "queue" ? "queued" : action === "revise" ? "in_progress" : "delivered",
+        reason: action === "revise" ? reason.trim() : "",
+      }));
+      setPending(null);
+      await onRefresh(request.organizationId);
+    } catch (cause) {
+      setError(humanError(cause instanceof ApiError ? cause.code : "unexpected_error"));
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
-    <div className="kanban-board request-kanban">
+    <>
+    {error && <div role="alert" className="studio-notice">{error}</div>}
+    <Kanban value={columns} onValueChange={() => {}} getItemValue={(item) => item.id} onMove={(event) => void move(event)}>
+    <KanbanBoard className="kanban-board request-kanban auto-rows-auto">
       {groups.map((g) => {
-        const items = requests.filter((r) => g.statuses.includes(r.status));
+        const items = columns[g.id];
         return (
-          <section className="kanban-column" key={g.id}>
+          <KanbanColumn value={g.id} className="kanban-column" key={g.id}>
             <header>
               <h2>{g.title}</h2>
               <span>{items.length}</span>
             </header>
-            <div className="kanban-column-body">
+            <KanbanColumnContent value={g.id} className="kanban-column-body">
               {items.map((r) => (
-                <button
-                  className="kanban-card request-board-card"
-                  key={r.id}
-                  onClick={() => onOpen(r)}
-                >
+                <KanbanItem value={r.id} key={r.id} role="group" tabIndex={-1} aria-label={r.title} className="kanban-card request-board-card">
+                <Button variant="ghost" className="h-auto min-w-0 flex-col items-stretch justify-start whitespace-normal p-0 text-left" onClick={() => onOpen(r)}>
                   <span className="status-chip">{label(r.status)}</span>
                   <small>{r.projectName}</small>
                   <h3>{r.title}</h3>
@@ -411,15 +503,31 @@ export function RequestBoard({
                       {r.laneNumber ? `Lane ${r.laneNumber}` : "No lane"}
                     </span>
                   </div>
-                </button>
+                </Button>
+                {(canManage || (r.status === "queued" && onReorder)) && <KanbanItemHandle asChild>
+                  <Button variant="outline" size="icon-sm" aria-label={`Move ${r.title}`} disabled={busy}><GripVertical /></Button>
+                </KanbanItemHandle>}
+                </KanbanItem>
               ))}
               {!items.length && (
                 <p className="board-empty">No requests in this stage</p>
               )}
-            </div>
-          </section>
+            </KanbanColumnContent>
+          </KanbanColumn>
         );
       })}
-    </div>
+    </KanbanBoard>
+    </Kanban>
+    <Dialog open={Boolean(pending)} onOpenChange={(open) => { if (!open && !busy) setPending(null); }}>
+      <DialogContent>
+        <DialogTitle>{pending?.action === "queue" ? "Add to queue" : pending?.action === "start" ? "Start work" : pending?.action === "share" ? "Share for client review" : pending?.action === "revise" ? "Return for revision" : "Close request"}</DialogTitle>
+        <DialogDescription>{pending?.request.title}</DialogDescription>
+        {pending?.action === "share" && <div><p>Confirm the delivery links before sharing:</p>{pending.links.length ? <ul>{pending.links.map((link) => <li key={link}><a href={link} target="_blank" rel="noreferrer">{link}</a></li>)}</ul> : <p>No links were submitted.</p>}</div>}
+        {pending?.action === "revise" && <label>Revision instructions<Textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={1000} /></label>}
+        {error && <p role="alert">{error}</p>}
+        <Button disabled={busy || (pending?.action === "revise" && !reason.trim())} onClick={() => void confirmMove()}>{busy ? "Saving…" : "Confirm move"}</Button>
+      </DialogContent>
+    </Dialog>
+    </>
   );
 }

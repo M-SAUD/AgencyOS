@@ -3,6 +3,8 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { newId } from "./security";
+import { studioIdentity } from "./studio-identity";
+import { queueWorkflowNotification } from "./workflow-notifications";
 import type { AppEnv, Actor, Bindings } from "./types";
 
 const router = new Hono<AppEnv>();
@@ -49,7 +51,7 @@ type Agreement = {
 };
 const admin = (a: Actor | undefined) =>
   a && ["admin", "super_admin"].includes(a.globalRole);
-export const today = () => calendarDay(new Date(), "Asia/Colombo");
+export const today = async (env: Bindings) => calendarDay(new Date(), (await studioCalendar(env)).timezone);
 export function nextPeriod(
   day: string,
   interval: string,
@@ -378,7 +380,7 @@ router.patch("/api/orgs/:org/agreements/:id", async (c) => {
     return c.json({ error: "agreement_already_ended" }, 409);
   if (
     d.state === "paused" &&
-    (!d.pauseBilling || !d.resumeOn || d.resumeOn <= today())
+    (!d.pauseBilling || !d.resumeOn || d.resumeOn <= await today(c.env))
   )
     return c.json(
       { error: "pause_requires_billing_choice_and_future_resume_date" },
@@ -386,9 +388,9 @@ router.patch("/api/orgs/:org/agreements/:id", async (c) => {
     );
   if (d.state === "cancelled" && row.kind === "one_off" && !d.settlementNote)
     return c.json({ error: "cancellation_settlement_required" }, 400);
-  if (d.state === "active" && row.starts_on > today())
+  if (d.state === "active" && row.starts_on > await today(c.env))
     return c.json({ error: "agreement_has_not_started" }, 409);
-  if (d.state === "active" && row.ends_on && row.ends_on < today())
+  if (d.state === "active" && row.ends_on && row.ends_on < await today(c.env))
     return c.json({ error: "agreement_expired" }, 409);
   if (
     d.state === "active" &&
@@ -543,7 +545,7 @@ router.post("/api/orgs/:org/agreements/:id/changes", async (c) => {
   if (!row) return c.json({ error: "not_found" }, 404);
   if (["ended", "cancelled"].includes(row.state))
     return c.json({ error: "agreement_already_ended" }, 409);
-  if (p.data.effectiveOn < today())
+  if (p.data.effectiveOn < await today(c.env))
     return c.json({ error: "effective_date_cannot_be_in_past" }, 400);
   if (
     row.kind !== "one_off" &&
@@ -772,30 +774,33 @@ router.post("/api/orgs/:org/invoices/:id/:action", async (c) => {
       !client.address
     )
       return c.json({ error: "invoice_company_details_incomplete" }, 409);
+    const identity = studioIdentity(c.env);
+    // Resolve the link before issuing: a configuration error must leave the invoice in draft.
+    appUrl(c.env);
     const year = new Date().getUTCFullYear();
     const seq = await c.env.DB.prepare(
       "INSERT INTO invoice_sequences(year,number) VALUES(?,1) ON CONFLICT(year) DO UPDATE SET number=number+1 RETURNING number",
     )
       .bind(year)
       .first<{ number: number }>();
-    const issued = await c.env.DB.prepare(
+    const [issued] = await c.env.DB.batch([
+      c.env.DB.prepare(
       "UPDATE invoices SET number=?,state='issued',issued_on=?,snapshot_json=?,version=version+1 WHERE id=? AND state='draft'",
-    )
-      .bind(
-        `ZEL-${year}-${String(seq!.number).padStart(6, "0")}`,
-        today(),
+      ).bind(
+        `${identity.invoicePrefix}-${year}-${String(seq!.number).padStart(6, "0")}`,
+        await today(c.env),
         JSON.stringify({ studio, client }),
         id,
-      )
-      .run();
+      ),
+      ...queueWorkflowNotification(c.env.DB, {
+        type: "invoice_issued",
+        organizationId: org,
+        invoiceId: id,
+        eventId: id,
+      }),
+    ]);
     if (issued.meta.changes !== 1)
       return c.json({ error: "invoice_changed" }, 409);
-    await enqueue(c.env, org, "email", "invoice:" + id, {
-      to: client.billingEmail,
-      subject: "Your Zellink invoice",
-      text: `Your invoice is ready: ${appUrl(c.env)}/app/clients/${org}/invoices/${id}`,
-      invoiceId: id,
-    });
   } else if (action === "payment") {
     const p = z
       .object({
@@ -817,20 +822,36 @@ router.post("/api/orgs/:org/invoices/:id/:action", async (c) => {
         prior.reference === p.data.reference
         ? c.json({ ok: true })
         : c.json({ error: "payment_key_reused" }, 409);
+    const paymentId = newId();
     try {
-      await c.env.DB.prepare(
+      const [payment] = await c.env.DB.batch([
+        c.env.DB.prepare(
         "INSERT OR IGNORE INTO invoice_payments(id,invoice_id,amount_minor,paid_on,reference,recorded_by,idempotency_key) VALUES(?,?,?,?,?,?,?)",
-      )
-        .bind(
-          newId(),
+        ).bind(
+          paymentId,
           id,
           p.data.amountMinor,
           p.data.paidOn,
           p.data.reference,
           a.id,
           p.data.key,
-        )
-        .run();
+        ),
+        ...queueWorkflowNotification(c.env.DB, {
+          type: "payment_recorded",
+          organizationId: org,
+          invoiceId: id,
+          paymentId,
+          eventId: paymentId,
+        }),
+      ]);
+      if (payment.meta.changes !== 1) {
+        const raced = await c.env.DB.prepare(
+          "SELECT invoice_id,amount_minor,reference FROM invoice_payments WHERE idempotency_key=?",
+        ).bind(p.data.key).first<{ invoice_id: string; amount_minor: number; reference: string }>();
+        return raced?.invoice_id === id && raced.amount_minor === p.data.amountMinor && raced.reference === p.data.reference
+          ? c.json({ ok: true })
+          : c.json({ error: "payment_key_reused" }, 409);
+      }
     } catch {
       return c.json({ error: "invalid_payment_amount" }, 409);
     }
@@ -903,10 +924,9 @@ export async function invoicePdf(i: Record<string, unknown>, env: Bindings) {
   let page = pdf.addPage(),
     y = 790;
   try {
-    const logo = await env.ASSETS.fetch(
-      new Request(appUrl(env) + "/zellink-logo.png"),
-    );
-    if (logo.ok) {
+    const logoPath = studioIdentity(env).logoPath;
+    const logo = logoPath ? await env.ASSETS.fetch(new Request(new URL(logoPath, appUrl(env)))) : null;
+    if (logo?.ok) {
       const png = await pdf.embedPng(await logo.arrayBuffer());
       page.drawRectangle({
         x: 45,
@@ -938,7 +958,7 @@ export async function invoicePdf(i: Record<string, unknown>, env: Bindings) {
     }
   };
   const snap = JSON.parse(String(i.snapshot_json ?? "{}"));
-  write(snap.studio?.legalName ?? "Zellink Studio");
+  write(snap.studio?.legalName ?? studioIdentity(env).name);
   write(`${i.state === "draft" ? "DRAFT" : i.number} | Due ${i.due_on}`);
   write(snap.studio?.address ?? "");
   write("Bill to: " + (snap.client?.legalName ?? String(i.organization_id)));
@@ -958,11 +978,19 @@ export async function invoicePdf(i: Record<string, unknown>, env: Bindings) {
   return pdf.save();
 }
 
-export const appUrl = (env: Bindings) =>
-  env.APP_URL ??
-  (env.APP_MODE === "development"
-    ? "http://127.0.0.1:5173"
-    : "https://app.zellinkstudio.com");
+export const appUrl = (env: Bindings) => {
+  if (env.APP_URL?.trim()) {
+    let url: URL;
+    try { url = new URL(env.APP_URL.trim()); }
+    catch { throw new Error("invalid_app_url"); }
+    if ((url.protocol !== "https:" && !(env.APP_MODE === "development" && url.protocol === "http:")) ||
+      url.username || url.password || url.pathname !== "/" || url.search || url.hash)
+      throw new Error("invalid_app_url");
+    return url.origin;
+  }
+  if (env.APP_MODE === "development" || env.APP_MODE === "test") return "http://127.0.0.1:5173";
+  throw new Error("app_url_required");
+};
 export async function enqueue(
   env: Bindings,
   org: string | null,

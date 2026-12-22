@@ -21,7 +21,7 @@ export function MemberPermissions({ org }: { org: string }) {
     void load().catch(() => setMembers([]));
   }, [org]);
   return members.some((m) => m.client_role === "member") ? (
-    <section className="settings-panel">
+    <section className="settings-panel client-member-permissions">
       <h2>Client member permissions</h2>
       {members
         .filter((m) => m.client_role === "member")

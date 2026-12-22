@@ -1,6 +1,6 @@
 # First user and login guide
 
-There is no universal production password. A real administrator chooses their own password during one-time bootstrap. Demo previews are available in local development. Production D1 migrations through 0033 are applied; the matching Worker release and first-admin bootstrap remain pending. No D1 user editing or remote demo seeding is required. [Release status](WORKFLOW_IMPROVEMENT_TRACKER.md#release-status)
+There is no universal production password. A real administrator chooses their own password during one-time bootstrap. Demo previews are available only in local development. The December 21, 2026 release deployed Worker version 9e6bc064-69d8-4f41-85be-04fe4a5ab55e; migrations 0034–0037 are applied. A December 22 read-only check found zero production users; health and anonymous auth checks pass, and bootstrap remains pending. Recheck immediately before bootstrap. No D1 user editing or remote demo seeding is required. [Current release check](WORKFLOW_IMPROVEMENT_TRACKER.md#current-production-check)
 
 For a new Cloudflare account and a separate self-hosted copy, follow the [self-hosting guide](SELF_HOSTING.md) first.
 
@@ -31,7 +31,7 @@ Omit `npm run db:seed:local` for an empty workspace. Migrate and start the app, 
 .\scripts\bootstrap-local.ps1
 ```
 
-The script reads `BOOTSTRAP_SECRET` from ignored `.dev.vars`, prompts for email/display name/password and posts only to `http://127.0.0.1:8787`. Its Local mode rejects non-loopback hosts. Choose a unique password of 12â€“128 characters; password entry and confirmation are hidden. Sign in through port 5173 after success.
+The script reads `BOOTSTRAP_SECRET` from ignored `.dev.vars`, prompts for email/display name/password and posts only to `http://127.0.0.1:8787`. Its Local mode rejects non-loopback hosts. Choose a unique password of 12–128 characters; password entry and confirmation are hidden. Sign in through port 5173 after success.
 
 Bootstrap can only be claimed once per database. On an existing local database, check its state first:
 
@@ -43,7 +43,9 @@ If claimed, use the existing account or normal recovery flow. Do not reset the b
 
 ## First production super administrator
 
-Read-only verification on **2026-12-03** found zero production users and bootstrap `pending`. Check this again immediately before bootstrap in case another administrator has completed setup.
+The production commands in this section target Zellink. For a separate studio, use the explicit config and domain in [Self-hosting](SELF_HOSTING.md#5-create-the-first-real-user); do not run these commands against `wrangler.core.jsonc`.
+
+Read-only verification on **2026-12-21** found zero production users and bootstrap pending. Check this again immediately before bootstrap in case an administrator has completed setup since the check.
 
 ### Check the target
 
@@ -66,19 +68,19 @@ New-Item -ItemType Directory -Path .secrets -Force | Out-Null
 npx wrangler secret put BOOTSTRAP_SECRET --config wrangler.core.jsonc
 ```
 
-Do not replace an existing secret unless intentionally rotating it; keep the private file in sync. Do not put the value in command arguments, shell history, chat, screenshots or Git. In the dashboard the setting is **Workers & Pages â†’ zellink-studio â†’ Settings â†’ Variables and Secrets**; choose Secret, not plain text.
+Do not replace an existing secret unless intentionally rotating it; keep the private file in sync. Do not put the value in command arguments, shell history, chat, screenshots or Git. In the dashboard the setting is **Workers & Pages → zellink-studio → Settings → Variables and Secrets**; choose Secret, not plain text.
 
 ### Create the account interactively
 
 ```powershell
-.\scripts\bootstrap-production.ps1
+.\scripts\bootstrap-production.ps1 -BaseUrl https://app.zellinkstudio.com
 ```
 
-The default destination is `https://app.zellinkstudio.com`. For an intentional fork, pass your own verified HTTPS origin with `-BaseUrl`; the script rejects HTTP, credentials in the URL, query strings and paths. Verify the domain before sending its setup secret.
+The script requires an explicit verified HTTPS origin with `-BaseUrl`; the command above targets Zellink. Use your own origin for a separate studio. The script rejects HTTP, credentials in the URL, query strings and paths. Verify the domain before sending its setup secret.
 
 The script reads the ignored secret file and sends a single HTTPS `POST` to `/api/auth/bootstrap` on that origin. It puts the setup secret in the `X-Setup-Secret` header and the account details in the request body. Redirects are disabled. The Worker validates the secret and checks that the D1 bootstrap record is pending. It creates the super admin, stores a salted password hash, records the setup in the audit log, and marks setup claimed in a single D1 batch. This command only creates the first account. It runs after the Worker and its database migrations are in place.
 
-Enter the real admin email and display name. Choose and confirm a unique **12â€“128 character password**. The script stores a password hash through the API, never a reusable plaintext seed. It confirms super-admin creation; then sign in normally at the app with those credentials. There is no default password to retrieve.
+Enter the real admin email and display name. Choose and confirm a unique **12–128 character password**. The script stores a password hash through the API, never a reusable plaintext seed. It confirms super-admin creation; then sign in normally at the app with those credentials. There is no default password to retrieve.
 
 After verified browser sign-in, remove setup access:
 
@@ -102,4 +104,4 @@ Deleting the setup secret does not remove the new account. Create the next staff
 | Demo roles absent in production | Expected; production uses real email/password accounts |
 | Invitation/reset not received | Check Email Service domain/binding/sender, outbox history, destination eligibility and expiry |
 
-Passwords cannot be recovered from their hashes. Reset links are single-use and expire after 30 minutes. Invitation links expire after 24 hours. The follow-up release requires the `ACCOUNT_MAIL_ENCRYPTION_KEY` Worker secret for real invitations and recovery mail. Check encryption readiness and the sender in **Automation**, then test delivery to an authorized recipient. If the only admin is locked out and email is unavailable, use Zellinkâ€™s audited operator recovery procedure. [Email integration setup](../README.md#2-configure-integrations-and-secrets)
+Passwords cannot be recovered from their hashes. Reset links are single-use and expire after 30 minutes. Invitation links expire after 24 hours. The follow-up release requires the `ACCOUNT_MAIL_ENCRYPTION_KEY` Worker secret for real invitations and recovery mail. Check encryption readiness and the sender in **Automation**, then test delivery to an authorized recipient. If the only admin is locked out and email is unavailable, use Zellink's audited operator recovery procedure. [Email integration setup](../README.md#2-configure-integrations-and-secrets)

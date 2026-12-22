@@ -32,12 +32,13 @@ export function TaskAssignees({ members = [] }: { members?: TaskMember[] }) {
   );
 }
 
-export function TaskProgressCard({ title, organization, priority, tasks, onOpen }: {
+export function TaskProgressCard({ title, organization, priority, tasks, onOpen, onTaskOpen }: {
   title: string;
   organization: string;
   priority?: string;
   tasks: TaskItem[];
   onOpen: () => void;
+  onTaskOpen?: (id: string) => void;
 }) {
   const reduceMotion = useReducedMotion();
   const done = tasks.filter((task) => task.status === "done").length;
@@ -69,7 +70,8 @@ export function TaskProgressCard({ title, organization, priority, tasks, onOpen 
                 <span aria-hidden="true" className={cn("mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border", task.status === "done" ? "border-violet-700 bg-violet-700 text-white" : "border-zinc-300")}>
                   {task.status === "done" && <Check size={11} strokeWidth={3} />}
                 </span>
-                <span className="min-w-0 flex-1 break-words text-sm font-medium">{task.title}</span>
+                {onTaskOpen ? <button type="button" className="min-w-0 flex-1 break-words text-left text-sm font-medium hover:underline focus-visible:outline-ring" onClick={() => onTaskOpen(task.id)}>{task.title}</button>
+                  : <span className="min-w-0 flex-1 break-words text-sm font-medium">{task.title}</span>}
                 <span className={cn("shrink-0 rounded-md px-2 py-0.5 text-xs font-medium", style)}>{label}</span>
               </div>
               <div className="pl-6"><TaskAssignees members={task.assignees} /></div>

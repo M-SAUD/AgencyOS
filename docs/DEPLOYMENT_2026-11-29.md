@@ -34,7 +34,7 @@ These checks did not create a user, change a password, send an email/Slack messa
 Do **not** manually insert/edit users in D1 or run the local demo seed remotely. From the repository root in PowerShell:
 
 ```powershell
-.\scripts\bootstrap-production.ps1
+.\scripts\bootstrap-production.ps1 -BaseUrl https://app.zellinkstudio.com
 ```
 
 Enter your chosen email, display name and a unique 12–128 character password at the prompts. The script reads the existing ignored setup-secret file and creates the first super administrator through the API. It does not display that secret. Then sign in normally and remove the one-time secret after verifying access, following [First user guide](FIRST_USER.md).

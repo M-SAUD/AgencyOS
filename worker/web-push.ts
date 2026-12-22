@@ -120,7 +120,7 @@ push.post("/api/push/test", async (c) => {
 
   let response: Awaited<ReturnType<typeof sendPush>>;
   try {
-    response = await sendPush(endpoint, config, await importPushKey(config), "zellink-test", fetch);
+    response = await sendPush(endpoint, config, await importPushKey(config), "studio-test", fetch);
   } catch {
     return c.json({ error: "browser_push_delivery_failed" }, 502);
   }
@@ -148,6 +148,10 @@ export async function deliverBrowserPush(env: Bindings, send: typeof fetch = fet
     WHERE s.revoked_at IS NULL AND s.expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')
       AND u.disabled_at IS NULL AND u.must_change_password=0
       AND b.next_attempt_at<=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+      AND (n.event_key NOT LIKE 'billing:%' OR u.global_role IN ('admin','super_admin')
+        OR (u.global_role='client' AND EXISTS(
+          SELECT 1 FROM memberships m WHERE m.user_id=u.id AND m.organization_id=n.organization_id
+            AND (m.client_role='owner' OR m.can_manage_billing=1))))
       AND (n.organization_id IS NULL OR u.global_role IN ('admin','super_admin')
         OR (u.global_role='client' AND EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=u.id AND m.organization_id=n.organization_id))
         OR (u.global_role='pm' AND EXISTS(SELECT 1 FROM pm_assignments p WHERE p.pm_user_id=u.id AND p.organization_id=n.organization_id AND p.ends_at IS NULL))
@@ -169,7 +173,7 @@ export async function deliverBrowserPush(env: Bindings, send: typeof fetch = fet
       `).bind(row.session_id, row.generation, row.cursor).run();
       if (!claim.meta.changes) return;
       try {
-        const response = await sendPush(endpoint, config, key, "zellink-updates", send);
+        const response = await sendPush(endpoint, config, key, "studio-updates", send);
         if (response.status === 404 || response.status === 410) {
           await env.DB.prepare("DELETE FROM browser_push_subscriptions WHERE session_id=? AND generation=?")
             .bind(row.session_id, row.generation).run();

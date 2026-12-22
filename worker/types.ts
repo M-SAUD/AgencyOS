@@ -15,11 +15,19 @@ export interface Bindings {
   FILES: R2Bucket;
   ASSETS: Fetcher;
   APP_MODE: string;
+  SESSION_COOKIE_STEM?: string;
   MAX_UPLOAD_BYTES: string;
   MAX_FILES_PER_RECORD?: string;
   FILE_UPLOADS_ENABLED?: string;
   BOOTSTRAP_SECRET?: string;
   APP_URL?: string;
+  STUDIO_NAME?: string;
+  STUDIO_TIMEZONE?: string;
+  STUDIO_SHORT_NAME?: string;
+  STUDIO_LOGO_PATH?: string;
+  MARKETING_ENABLED?: string;
+  INVOICE_PREFIX?: string;
+  INVOICE_LOGO_PATH?: string;
   EMAIL_FROM?: string;
   SLACK_BOT_TOKEN?: string;
   PUSH_VAPID_JWK?: string;
@@ -31,6 +39,11 @@ export interface Bindings {
   TURNSTILE_SECRET?: string;
   TURNSTILE_HOSTNAMES?: string;
   MARKETING_SITE_ORIGIN?: string;
+  BREVO_API_KEY?: string;
+  BREVO_MARKETING_LIST_ID?: string;
+  BREVO_SENDER_EMAIL?: string;
+  BREVO_SENDER_NAME?: string;
+  BREVO_WEBHOOK_SECRET?: string;
   EMAIL?: { send(message: { from: string; to: string; subject: string; text: string; attachments?: unknown[] }): Promise<{ messageId: string }> };
 }
 

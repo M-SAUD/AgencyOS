@@ -66,7 +66,7 @@ a { color: inherit; }
 .top-avatar { width: 28px; height: 28px; }
 .main-content { max-width: 1560px; min-height: calc(100vh - 61px); margin: 0 auto; padding: 26px 30px 12px; }
 .page-footer { display: flex; justify-content: space-between; margin-top: 28px; padding: 12px 1px 6px; border-top: 1px solid #e6e3e0; color: #686572; font-size: 12px; }
-.footer-dot { padding: 0 3px; color: #c1bec7; }
+.footer-dot { padding: 0 3px; color: currentColor; }
 .demo-banner { display: flex; align-items: center; gap: 8px; margin-bottom: 19px; padding: 9px 12px; border: 1px solid #e4def8; background: #f2effa; color: #66589a; font-size: 12px; }
 .demo-banner svg { color: #5e49b3; }
 .demo-banner span:first-of-type { font-weight: 600; }

@@ -1,11 +1,11 @@
 {
   "id": "/",
-  "name": "Zellink Studio",
-  "short_name": "Zellink",
+  "name": "Studio workspace",
+  "short_name": "Studio",
   "start_url": "/app/overview",
   "scope": "/",
   "display": "standalone",
   "background_color": "#f8f6fc",
   "theme_color": "#663cb0",
-  "icons": [{ "src": "/favicon.ico", "sizes": "any", "type": "image/x-icon" }]
+  "icons": [{ "src": "/studio-icon.svg", "sizes": "any", "type": "image/svg+xml" }]
 }

@@ -13,5 +13,6 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true
   },
-  "include": ["worker/**/*.ts", "shared/**/*.ts", "test/**/*.ts"]
+  "include": ["worker/**/*.ts", "shared/**/*.ts", "test/**/*.ts"],
+  "exclude": ["test/onboarding-actions.test.ts", "test/onboarding-render.test.ts", "test/client-view-states.test.ts"]
 }

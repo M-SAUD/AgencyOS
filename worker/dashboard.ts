@@ -68,15 +68,40 @@ router.get("/api/notifications", async (c) => {
     FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 100`,
   )
     .bind(actor.id)
-    .all<{ organization_id: string | null; request_id: string | null; id: string }>();
+    .all<{
+      organization_id: string | null;
+      request_id: string | null;
+      event_key: string;
+      id: string;
+    }>();
   const notifications = [];
   const organizationAccess = new Map<string, boolean>();
+  const billingAccess = new Map<string, boolean>();
   for (const row of rows.results) {
     if (row.organization_id) {
       if (!organizationAccess.has(row.organization_id)) {
         organizationAccess.set(row.organization_id, await canAccessOrganization(c.env, actor, row.organization_id));
       }
       if (!organizationAccess.get(row.organization_id)) continue;
+      if (row.event_key.startsWith("billing:")) {
+        if (!billingAccess.has(row.organization_id)) {
+          billingAccess.set(
+            row.organization_id,
+            actor.globalRole === "admin" ||
+              actor.globalRole === "super_admin" ||
+              (actor.globalRole === "client" &&
+                Boolean(
+                  await c.env.DB.prepare(
+                    `SELECT 1 FROM memberships WHERE organization_id=? AND user_id=?
+                    AND (client_role='owner' OR can_manage_billing=1)`,
+                  )
+                    .bind(row.organization_id, actor.id)
+                    .first(),
+                )),
+          );
+        }
+        if (!billingAccess.get(row.organization_id)) continue;
+      }
       if (actor.globalRole === "specialist" && row.request_id &&
         !(await canAccessRequest(c.env, actor.id, row.organization_id, row.request_id, "specialist"))) continue;
     }

@@ -4,6 +4,7 @@ import type { Actor, AppEnv, GlobalRole } from "./types";
 import { isAdminRole } from "./types";
 import { allowAuthAttempt } from "./auth-attempts";
 import { verifyTurnstile } from "./turnstile";
+import { marketingSiteOrigin } from "./studio-identity";
 import { consumeStaffFactor, encodeAuthenticatorSecret, generateRecoveryCodes, matchAuthenticatorStep, mfaConfigured, sealAuthenticatorSecret, type StaffFactor } from "./mfa";
 import {
   clearSessionCookie,
@@ -73,7 +74,7 @@ authRouter.get("/config", (c) =>
 
 authRouter.get("/status", (c) => {
   const origin = c.req.header("Origin");
-  const allowedOrigin = c.env.MARKETING_SITE_ORIGIN ?? "https://zellinkstudio.com";
+  const allowedOrigin = marketingSiteOrigin(c.env);
   if (origin && origin !== allowedOrigin) return c.json({ error: "origin_not_allowed" }, 403);
   c.header("Cache-Control", "no-store");
   c.header("Vary", "Origin");
@@ -85,7 +86,7 @@ authRouter.get("/status", (c) => {
 });
 
 export async function loadActor(c: Context<AppEnv>, next: Next) {
-  const token = readCookie(c.req.raw, sessionCookieName(c.env.APP_MODE));
+  const token = readCookie(c.req.raw, sessionCookieName(c.env.APP_MODE, c.env.SESSION_COOKIE_STEM));
   if (token) {
     const tokenHash = await sha256(token);
     const row = await c.env.DB.prepare(SESSION_SQL).bind(tokenHash).first<SessionRow>();
@@ -101,7 +102,7 @@ export async function loadActor(c: Context<AppEnv>, next: Next) {
 export async function enforcePasswordChange(c: Context<AppEnv>, next: Next) {
   const actor = c.get("actor");
   const path = new URL(c.req.url).pathname;
-  const allowed = ["/api/auth/session", "/api/auth/config", "/api/auth/status", "/api/auth/logout", "/api/auth/change-password", "/api/auth/accept-token", "/api/auth/request-reset"];
+  const allowed = ["/api/branding", "/api/auth/session", "/api/auth/config", "/api/auth/status", "/api/auth/logout", "/api/auth/change-password", "/api/auth/accept-token", "/api/auth/request-reset"];
   if (actor?.mustChangePassword && !allowed.includes(path)) {
     return c.json({ error: "password_change_required" }, 403);
   }
@@ -167,7 +168,7 @@ authRouter.post("/login", async (c) => {
     WHERE bucket_hash = ?
   `).bind(bucketHashes[0]).run();
 
-  c.header("Set-Cookie", sessionCookie(rawToken, c.env.APP_MODE));
+  c.header("Set-Cookie", sessionCookie(rawToken, c.env.APP_MODE, c.env.SESSION_COOKIE_STEM));
   c.header("Cache-Control", "no-store");
   return c.json({ authenticated: true, actor: actorFromRow(row) });
 });
@@ -210,7 +211,7 @@ authRouter.post("/bootstrap", async (c) => {
   ]);
   if (results[0]?.meta.changes !== 1 || results[1]?.meta.changes !== 1) return c.json({ error: "bootstrap_already_completed" }, 409);
 
-  c.header("Set-Cookie", sessionCookie(rawToken, c.env.APP_MODE));
+  c.header("Set-Cookie", sessionCookie(rawToken, c.env.APP_MODE, c.env.SESSION_COOKIE_STEM));
   c.header("Cache-Control", "no-store");
   const actor: Actor = {
     id: userId,
@@ -238,7 +239,7 @@ authRouter.post("/demo", async (c) => {
   await c.env.DB.prepare(`INSERT INTO auth_sessions (id, user_id, token_hash, expires_at)
     VALUES (?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+12 hours'))`)
     .bind(newId(), row.id, tokenHash).run();
-  c.header("Set-Cookie", sessionCookie(rawToken, c.env.APP_MODE));
+  c.header("Set-Cookie", sessionCookie(rawToken, c.env.APP_MODE, c.env.SESSION_COOKIE_STEM));
   c.header("Cache-Control", "no-store");
   return c.json({ authenticated: true, actor: actorFromRow(row) });
 });
@@ -415,7 +416,7 @@ authRouter.delete("/mfa", async (c) => {
     RETURNING user_id
   `).bind(actor.id, factor.generation, actor.id, credential.password_hash, session).first();
   if (!result) return c.json({ error: "mfa_state_changed" }, 409);
-  c.header("Set-Cookie", clearSessionCookie(c.env.APP_MODE));
+  c.header("Set-Cookie", clearSessionCookie(c.env.APP_MODE, c.env.SESSION_COOKIE_STEM));
   return c.json({ ok: true });
 });
 
@@ -432,12 +433,12 @@ authRouter.delete("/sessions/:id", async (c) => {
 });
 
 authRouter.post("/logout", async (c) => {
-  const token = readCookie(c.req.raw, sessionCookieName(c.env.APP_MODE));
+  const token = readCookie(c.req.raw, sessionCookieName(c.env.APP_MODE, c.env.SESSION_COOKIE_STEM));
   if (token) {
     await c.env.DB.prepare(`UPDATE auth_sessions SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
       WHERE token_hash = ? AND revoked_at IS NULL`).bind(await sha256(token)).run();
   }
-  c.header("Set-Cookie", clearSessionCookie(c.env.APP_MODE));
+  c.header("Set-Cookie", clearSessionCookie(c.env.APP_MODE, c.env.SESSION_COOKIE_STEM));
   c.header("Cache-Control", "no-store");
   return c.json({ ok: true });
 });
@@ -473,7 +474,7 @@ authRouter.post("/change-password", async (c) => {
     c.env.DB.prepare(`INSERT INTO audit_events (id, actor_user_id, action, subject_type, subject_id, reason)
       VALUES (?, ?, 'password_changed', 'user', ?, 'User changed password')`).bind(newId(), actor.id, actor.id),
   ]);
-  c.header("Set-Cookie", sessionCookie(rawToken, c.env.APP_MODE));
+  c.header("Set-Cookie", sessionCookie(rawToken, c.env.APP_MODE, c.env.SESSION_COOKIE_STEM));
   c.header("Cache-Control", "no-store");
   return c.json({ ok: true, actor: { ...actor, mustChangePassword: false } });
 });

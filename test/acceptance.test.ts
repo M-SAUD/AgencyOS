@@ -119,7 +119,7 @@ async function createSession(userId: string) {
   )
     .bind(newId(), userId, await sha256(token))
     .run();
-  return sessionCookie(token, "test").split(";", 1)[0]!;
+  return sessionCookie(token, "test", env.SESSION_COOKIE_STEM).split(";", 1)[0]!;
 }
 
 async function requestAs(
@@ -162,6 +162,62 @@ afterEach(async () => {
 });
 
 describe("platform acceptance rules", () => {
+  it("enforces checklist ownership and keeps other organizations out", async () => {
+    const fixture = await createOrganization();
+    const other = await createOrganization();
+    const [admin, pm, client, outsider] = await Promise.all([
+      createSession(fixture.adminId), createSession(fixture.pmId),
+      createSession(fixture.ownerId), createSession(other.ownerId),
+    ]);
+    const path = `/api/orgs/${fixture.organizationId}/checklist`;
+    for (const completionOwner of ["client", "studio"] as const) {
+      const created = await requestAs(admin, path, "POST", { title: `${completionOwner} setup`, completionOwner });
+      await expectStatus(created, 201);
+    }
+    const list = await requestAs(client, path);
+    await expectStatus(list, 200);
+    const { checklist } = await list.json() as { checklist: Array<{ id: string; title: string }> };
+    const clientItem = checklist.find((item) => item.title === "client setup")!;
+    const studioItem = checklist.find((item) => item.title === "studio setup")!;
+    const complete = (cookie: string, id: string, value: boolean) => requestAs(cookie, `${path}/${id}/completion`, "PUT", { complete: value });
+    await expectStatus(await complete(pm, clientItem.id, true), 403);
+    await expectStatus(await complete(client, studioItem.id, true), 403);
+    await expectStatus(await complete(outsider, clientItem.id, true), 404);
+    await expectStatus(await complete(client, clientItem.id, true), 200);
+    await expectStatus(await complete(pm, studioItem.id, true), 200);
+    await expectStatus(await complete(client, clientItem.id, false), 200);
+    await expectStatus(await complete(pm, studioItem.id, false), 200);
+
+    const memberId = newId();
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO app_users (id,email,display_name,global_role) VALUES (?,?,'Second client','client')").bind(memberId, `${memberId}@test.invalid`),
+      env.DB.prepare("INSERT INTO memberships (organization_id,user_id,client_role,can_submit,can_approve,can_manage_members,invited_by) VALUES (?,?,'member',0,0,0,?)").bind(fixture.organizationId, memberId, fixture.adminId),
+    ]);
+    const member = await createSession(memberId);
+    await expectStatus(await complete(client, clientItem.id, true), 200);
+    const memberView = await requestAs(member, path);
+    expect(await memberView.json()).toMatchObject({ checklist: expect.arrayContaining([
+      expect.objectContaining({ id: clientItem.id, state: "open", completed_by_me: 0, client_completed_count: 1, total_client_members: 2 }),
+    ]) });
+    await expectStatus(await complete(member, clientItem.id, true), 200);
+    await env.DB.prepare("UPDATE app_users SET disabled_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?").bind(memberId).run();
+    const activeOnly = await requestAs(admin, path);
+    expect(await activeOnly.json()).toMatchObject({ checklist: expect.arrayContaining([
+      expect.objectContaining({ id: clientItem.id, client_completed_count: 1, total_client_members: 1 }),
+    ]) });
+    await env.DB.prepare("UPDATE app_users SET disabled_at=NULL WHERE id=?").bind(memberId).run();
+    const restored = await requestAs(admin, path);
+    expect(await restored.json()).toMatchObject({ checklist: expect.arrayContaining([
+      expect.objectContaining({ id: clientItem.id, client_completed_count: 2, total_client_members: 2 }),
+    ]) });
+    await expectStatus(await requestAs(admin, `${path}/${clientItem.id}`, "PATCH", { completionOwner: "studio" }), 200);
+    const reassigned = await requestAs(client, path);
+    expect(await reassigned.json()).toMatchObject({ checklist: expect.arrayContaining([
+      expect.objectContaining({ id: clientItem.id, completion_owner: "studio", state: "open", client_completed_count: 0 }),
+    ]) });
+    await expectStatus(await complete(client, clientItem.id, true), 403);
+    await expectStatus(await complete(pm, clientItem.id, true), 200);
+  });
   it("reports scheduled and manual automation separately and keeps provider details private", async () => {
     const fixture = await createOrganization();
     const admin = await createSession(fixture.adminId);
@@ -343,6 +399,15 @@ describe("platform acceptance rules", () => {
     ).toEqual({ state: "skipped", payload_json: "{}" });
   });
 
+  it("uses the deployment identity in queued account mail", async () => {
+    const fixture = await createOrganization();
+    await issueAccountToken({ ...env, APP_MODE: "development", STUDIO_NAME: "Northwind Studio", STUDIO_SHORT_NAME: "Northwind" }, fixture.ownerId, "reset");
+    const message = await env.DB.prepare(`SELECT o.payload_json FROM notification_outbox o
+      JOIN account_tokens t ON o.event_key='account:'||t.id WHERE t.user_id=?`)
+      .bind(fixture.ownerId).first<{ payload_json: string }>();
+    expect(JSON.parse(message!.payload_json)).toMatchObject({ subject: "Reset your Northwind password" });
+  });
+
   it("encrypts queued recovery mail and clears the payload after delivery or expiry", async () => {
     const sent = vi.fn(
       async (_message: { to: string; subject: string; text: string }) => ({
@@ -353,6 +418,9 @@ describe("platform acceptance rules", () => {
     const bindings = {
       ...env,
       APP_MODE: "production",
+      APP_URL: "https://studio.test",
+      STUDIO_NAME: "Zellink Studio",
+      STUDIO_SHORT_NAME: "Zellink",
       ACCOUNT_MAIL_ENCRYPTION_KEY: "14".repeat(32),
       EMAIL_FROM: "sender@example.test",
       EMAIL: { send: sent },
@@ -845,10 +913,26 @@ describe("platform acceptance rules", () => {
     expect(verifiedSignature).toBe(true);
     await deliverBrowserPush(bindings, send);
     expect(sends).toEqual([fcm]);
+    await env.DB.prepare(`INSERT INTO memberships(organization_id,user_id,client_role,can_manage_billing)
+      VALUES(?,?,'member',1)`).bind(first.organizationId, second.ownerId).run();
+    await env.DB.prepare(`INSERT INTO notifications(id,user_id,organization_id,event_key,title,body)
+      VALUES(?,?,?,?,'Invoice issued','A billing event')`)
+      .bind(newId(), second.ownerId, first.organizationId,
+        `billing:${newId()}:invoice_issued:${newId()}:${second.ownerId}`).run();
+    await deliverBrowserPush(bindings, send);
+    expect(sends).toEqual([fcm, "https://web.push.apple.com/test"]);
+    await env.DB.prepare(`UPDATE memberships SET can_manage_billing=0
+      WHERE organization_id=? AND user_id=?`).bind(first.organizationId, second.ownerId).run();
+    await env.DB.prepare(`INSERT INTO notifications(id,user_id,organization_id,event_key,title,body)
+      VALUES(?,?,?,?,'Payment recorded','A billing event')`)
+      .bind(newId(), second.ownerId, first.organizationId,
+        `billing:${newId()}:payment_recorded:${newId()}:${second.ownerId}`).run();
+    await deliverBrowserPush(bindings, send);
+    expect(sends).toEqual([fcm, "https://web.push.apple.com/test"]);
     await requestAs(firstCookie, "/api/auth/logout", "POST");
     await notify(first.ownerId, first.organizationId);
     await deliverBrowserPush(bindings, send);
-    expect(sends).toEqual([fcm]);
+    expect(sends).toEqual([fcm, "https://web.push.apple.com/test"]);
   });
 
   it("tests only the caller's browser subscription, clears expired endpoints and limits repeated sends", async () => {
@@ -913,7 +997,7 @@ describe("platform acceptance rules", () => {
     const [destination, options] = send.mock.calls[0]!;
     expect(destination).toBe(endpoint);
     expect(options?.body).toBeUndefined();
-    expect(new Headers(options?.headers).get("Topic")).toBe("zellink-test");
+    expect(new Headers(options?.headers).get("Topic")).toBe("studio-test");
 
     providerStatus = 410;
     await expectStatus(await request(firstCookie, "/test", "POST"), 409);
@@ -1029,6 +1113,41 @@ describe("platform acceptance rules", () => {
       .bind(fixture.organizationId)
       .first<{ count: number }>();
     expect(active?.count).toBe(1);
+  });
+
+  it("does not offer draft submission when onboarding or the organization blocks it", async () => {
+    const fixture = await createOrganization({ onboardingStatus: "in_progress" });
+    const requestId = await createRequest(fixture, "draft");
+    const client = await createSession(fixture.ownerId);
+    const path = `/api/orgs/${fixture.organizationId}/requests`;
+    await env.DB.prepare(`INSERT INTO workflow_transitions
+      (organization_id,from_status,to_status,actor_role,client_visible,enabled)
+      VALUES (?, 'draft', 'submitted', 'client_owner', 1, 1)`).bind(fixture.organizationId).run();
+    const action = async () => {
+      const detail = await requestAs(client, `${path}/${requestId}`);
+      await expectStatus(detail, 200);
+      const single = (await detail.json() as { request: { nextAction: unknown } }).request.nextAction;
+      const list = await requestAs(client, path);
+      const rows = (await list.json() as { requests: Array<{ id: string; nextAction: unknown }> }).requests;
+      expect(rows.find((row) => row.id === requestId)?.nextAction).toEqual(single);
+      return single;
+    };
+    expect(await action()).toMatchObject({ canAct: false, label: expect.stringContaining("onboarding") });
+    await env.DB.prepare("UPDATE onboarding_records SET status='complete' WHERE organization_id=?").bind(fixture.organizationId).run();
+    expect(await action()).toMatchObject({ kind: "submit_request", canAct: true });
+    await env.DB.prepare("UPDATE workflow_transitions SET enabled=0 WHERE organization_id=? AND from_status='draft' AND to_status='submitted' AND actor_role='client_owner'").bind(fixture.organizationId).run();
+    expect(await action()).toMatchObject({ owner: "studio", canAct: false, label: expect.stringContaining("enable") });
+    await env.DB.prepare("UPDATE workflow_transitions SET enabled=1 WHERE organization_id=? AND from_status='draft' AND to_status='submitted' AND actor_role='client_owner'").bind(fixture.organizationId).run();
+    await env.DB.prepare("UPDATE organizations SET status='paused' WHERE id=?").bind(fixture.organizationId).run();
+    expect(await action()).toMatchObject({ owner: "studio", canAct: false, label: expect.stringContaining("paused") });
+    await env.DB.prepare("UPDATE organizations SET status='active' WHERE id=?").bind(fixture.organizationId).run();
+    await env.DB.prepare("UPDATE capacity_pools SET state='paused' WHERE id=(SELECT capacity_pool_id FROM requests WHERE id=?)").bind(requestId).run();
+    expect(await action()).toMatchObject({ owner: "studio", canAct: false, label: expect.stringContaining("paused") });
+    await env.DB.prepare("UPDATE capacity_pools SET state='active' WHERE id=(SELECT capacity_pool_id FROM requests WHERE id=?)").bind(requestId).run();
+    await env.DB.prepare("UPDATE requests SET service_type='Web design' WHERE id=?").bind(requestId).run();
+    expect(await action()).toMatchObject({ owner: "studio", canAct: false, label: expect.stringContaining("agreement") });
+    await env.DB.prepare("UPDATE agreements SET terms_json=json_set(terms_json,'$.services',json_array('Web design')),version=version+1 WHERE organization_id=? AND kind='base'").bind(fixture.organizationId).run();
+    expect(await action()).toMatchObject({ kind: "submit_request", canAct: true });
   });
 
   it("blocks new paused work while allowing a request already waiting on the client to continue", async () => {
@@ -1375,6 +1494,148 @@ describe("platform acceptance rules", () => {
     ).toEqual({ organizations: [] });
   });
 
+  it("derives studio setup from saved records and keeps each admin's position private", async () => {
+    const fixture = await createOrganization();
+    const admin = await createSession(fixture.adminId);
+    const client = await createSession(fixture.ownerId);
+    const path = "/api/admin/studio-setup";
+    await expectStatus(await requestAs(client, path), 403);
+    await expectStatus(await requestAs(client, path, "PUT", { step: 1, skipped: true }), 403);
+    await expectStatus(await requestAs(admin, path, "PUT", { step: 3, skipped: true }), 200);
+    const before = await requestAs(admin, path);
+    await expectStatus(before, 200);
+    const initial = (await before.json()) as { setup: { step: number; skipped: boolean; completed: boolean[] } };
+    expect(initial.setup).toMatchObject({ step: 3, skipped: true });
+    expect(initial.setup.completed[3]).toBe(true);
+
+    const specialist = newId();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE company_settings SET details_json=?, updated_by=? WHERE scope_id='studio'").bind(JSON.stringify({ name: "Test Studio" }), fixture.adminId),
+      env.DB.prepare("INSERT INTO app_users (id,email,display_name,global_role) VALUES (?,?,'Setup Specialist','specialist')").bind(specialist, `${specialist}@test.invalid`),
+      env.DB.prepare("INSERT INTO studio_team_members (team_id,specialist_user_id,added_by) VALUES (?,?,?)").bind(fixture.teamId, specialist, fixture.adminId),
+      env.DB.prepare("INSERT INTO products (id,name,kind,created_by) VALUES (?, 'Setup product', 'base', ?)").bind(`setup-${fixture.adminId}`, fixture.adminId),
+      env.DB.prepare("INSERT INTO product_versions (id,product_id,number,terms_json,created_by) VALUES (?,?,1,?,?)").bind(`version-${fixture.adminId}`, `setup-${fixture.adminId}`, JSON.stringify({ services: ["", "  ", "\t\n", 42] }), fixture.adminId),
+    ]);
+    const emptyServices = await requestAs(admin, path);
+    expect((await emptyServices.json() as { setup: { completed: boolean[] } }).setup.completed[2]).toBe(initial.setup.completed[2]);
+    await env.DB.prepare("INSERT INTO product_versions (id,product_id,number,terms_json,created_by) VALUES (?,?,2,?,?)")
+      .bind(`version-2-${fixture.adminId}`, `setup-${fixture.adminId}`, JSON.stringify({ services: ["Design"] }), fixture.adminId).run();
+    const complete = await requestAs(admin, path);
+    expect(await complete.json()).toMatchObject({ setup: { step: 3, skipped: true, completed: [true, true, true, true] } });
+    await env.DB.prepare("INSERT INTO product_versions (id,product_id,number,terms_json,created_by) VALUES (?,?,3,?,?)")
+      .bind(`version-3-${fixture.adminId}`, `setup-${fixture.adminId}`, "{malformed", fixture.adminId).run();
+    const malformed = await requestAs(admin, path);
+    await expectStatus(malformed, 200);
+    expect((await malformed.json() as { setup: { completed: boolean[] } }).setup.completed[2]).toBe(initial.setup.completed[2]);
+    await env.DB.prepare("INSERT INTO product_versions (id,product_id,number,terms_json,created_by) VALUES (?,?,4,?,?)")
+      .bind(`version-4-${fixture.adminId}`, `setup-${fixture.adminId}`, JSON.stringify({ services: ["Design"] }), fixture.adminId).run();
+    const otherTeams = await env.DB.prepare(`SELECT 1 FROM studio_teams t JOIN app_users pm ON pm.id=t.pm_user_id AND pm.disabled_at IS NULL AND pm.global_role='pm'
+      WHERE t.id<>? AND t.archived_at IS NULL AND EXISTS (SELECT 1 FROM studio_team_members m JOIN app_users u ON u.id=m.specialist_user_id
+        WHERE m.team_id=t.id AND u.disabled_at IS NULL AND u.global_role='specialist') LIMIT 1`).bind(fixture.teamId).first();
+    const otherClients = await env.DB.prepare(`SELECT 1 FROM organizations o WHERE o.id<>? AND o.status<>'closed'
+      AND EXISTS (SELECT 1 FROM memberships m JOIN app_users u ON u.id=m.user_id AND u.disabled_at IS NULL
+        WHERE m.organization_id=o.id AND m.client_role='owner' AND u.global_role='client')
+      AND EXISTS (SELECT 1 FROM pm_assignments a JOIN app_users pm ON pm.id=a.pm_user_id AND pm.disabled_at IS NULL AND pm.global_role='pm'
+        WHERE a.organization_id=o.id AND a.assignment_role='primary' AND a.ends_at IS NULL) LIMIT 1`).bind(fixture.organizationId).first();
+    await env.DB.prepare("UPDATE app_users SET global_role='admin' WHERE id=?").bind(fixture.pmId).run();
+    const missingPm = await requestAs(admin, path);
+    expect(await missingPm.json()).toMatchObject({ setup: { completed: [true, Boolean(otherTeams), true, Boolean(otherClients)] } });
+    await env.DB.prepare("UPDATE app_users SET global_role='pm' WHERE id=?").bind(fixture.pmId).run();
+    await env.DB.prepare("UPDATE app_users SET disabled_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?").bind(fixture.ownerId).run();
+    const missingOwner = await requestAs(admin, path);
+    expect(await missingOwner.json()).toMatchObject({ setup: { completed: [true, true, true, Boolean(otherClients)] } });
+    await env.DB.prepare("UPDATE app_users SET disabled_at=NULL WHERE id=?").bind(fixture.ownerId).run();
+    const secondAdmin = newId();
+    await env.DB.prepare("INSERT INTO app_users (id,email,display_name,global_role) VALUES (?,?,'Second admin','admin')").bind(secondAdmin, `${secondAdmin}@test.invalid`).run();
+    const second = await requestAs(await createSession(secondAdmin), path);
+    expect(await second.json()).toMatchObject({ setup: { step: 0, skipped: false, completed: [true, true, true, true] } });
+    await env.DB.prepare("UPDATE products SET archived=1 WHERE id=?").bind(`setup-${fixture.adminId}`).run();
+    const reopened = await requestAs(admin, path);
+    expect(await reopened.json()).toMatchObject({ setup: { completed: [true, true, initial.setup.completed[2], true] } });
+  });
+
+  it("saves and resumes client onboarding drafts, then submits them for PM review", async () => {
+    const fixture = await createOrganization({ onboardingStatus: "in_progress" });
+    const other = await createOrganization({ onboardingStatus: "in_progress" });
+    const owner = await createSession(fixture.ownerId);
+    const pm = await createSession(fixture.pmId);
+    const outsider = await createSession(other.ownerId);
+    const path = `/api/orgs/${fixture.organizationId}/onboarding`;
+    const answers = { companyName: "Example Co", mainContact: "Alex", businessGoals: "Grow", setupStep: 1 };
+    const secondClient = newId();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE organizations SET status='onboarding' WHERE id=?").bind(fixture.organizationId),
+      env.DB.prepare("INSERT INTO app_users (id,email,display_name,global_role) VALUES (?,?,'Second client','client')").bind(secondClient, `${secondClient}@test.invalid`),
+      env.DB.prepare("INSERT INTO memberships (organization_id,user_id,client_role,can_submit,can_approve,can_manage_members,invited_by) VALUES (?,?,'member',0,0,0,?)").bind(fixture.organizationId, secondClient, fixture.adminId),
+    ]);
+
+    await expectStatus(await requestAs(owner, path, "PUT", { answers, submit: false }), 200);
+    const resumed = await requestAs(owner, path);
+    await expectStatus(resumed, 200);
+    expect(await resumed.json()).toMatchObject({ onboarding: { status: "in_progress", answers } });
+    await expectStatus(await requestAs(outsider, path), 404);
+    await expectStatus(await requestAs(outsider, path, "PUT", { answers, submit: true }), 404);
+
+    const checklist = Object.fromEntries(["company_contact", "website_links", "business_goals", "brand_assets", "communication_preferences", "existing_tools"].map((key) => [key, true]));
+    await expectStatus(await requestAs(pm, path, "PUT", { checklist }), 200);
+    await expectStatus(await requestAs(pm, `${path}/complete`, "POST"), 409);
+    expect(await (await requestAs(pm, path)).json()).toMatchObject({ onboarding: { status: "in_progress", answers, checklist } });
+
+    const completedAnswers = { ...answers, setupStep: 2, brandAssets: "Brand guide" };
+    await expectStatus(await requestAs(owner, path, "PUT", { answers: completedAnswers, submit: true }), 200);
+    const pmReview = await requestAs(pm, path);
+    await expectStatus(pmReview, 200);
+    expect(await pmReview.json()).toMatchObject({ onboarding: { status: "submitted", answers: completedAnswers } });
+    await expectStatus(await requestAs(owner, path, "PUT", { answers, submit: false }), 409);
+    await expectStatus(await requestAs(pm, path, "PUT", { checklist }), 200);
+    const revisedAnswers = { ...completedAnswers, priorities: "Clarified with the client" };
+    await expectStatus(await requestAs(pm, path, "PUT", { answers: revisedAnswers }), 200);
+    await expectStatus(await requestAs(pm, `${path}/complete`, "POST"), 409);
+    expect(await (await requestAs(pm, path)).json()).toMatchObject({ onboarding: { status: "submitted", answers: revisedAnswers } });
+    await expectStatus(await requestAs(pm, path, "PUT", { checklist }), 200);
+    await env.DB.prepare(`CREATE TRIGGER test_onboarding_notification_failure BEFORE INSERT ON notifications
+      WHEN NEW.event_key LIKE 'onboarding:%:complete' BEGIN SELECT RAISE(ABORT, 'synthetic_notification_failure'); END`).run();
+    try {
+      await expectStatus(await requestAs(pm, `${path}/complete`, "POST"), 500);
+      expect(await env.DB.prepare("SELECT status FROM onboarding_records WHERE organization_id=?").bind(fixture.organizationId).first("status")).toBe("pm_review");
+      expect(await env.DB.prepare("SELECT status FROM organizations WHERE id=?").bind(fixture.organizationId).first("status")).toBe("onboarding");
+      expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE organization_id=? AND action='onboarding_completed'")
+        .bind(fixture.organizationId).first("n")).toBe(0);
+    } finally {
+      await env.DB.prepare("DROP TRIGGER test_onboarding_notification_failure").run();
+    }
+    await expectStatus(await requestAs(pm, `${path}/complete`, "POST"), 200);
+    expect(await (await requestAs(pm, path)).json()).toMatchObject({ onboarding: { status: "complete", answers: revisedAnswers } });
+    expect(await env.DB.prepare("SELECT status FROM organizations WHERE id=?").bind(fixture.organizationId).first("status")).toBe("active");
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM notifications WHERE organization_id=? AND event_key=?")
+      .bind(fixture.organizationId, `onboarding:${fixture.organizationId}:complete`).first("n")).toBe(2);
+    await expectStatus(await requestAs(pm, `${path}/complete`, "POST"), 200);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE organization_id=? AND action='onboarding_completed'")
+      .bind(fixture.organizationId).first("n")).toBe(1);
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO memberships (organization_id,user_id,client_role,can_submit,can_approve,can_manage_members,invited_by) VALUES (?,?,'member',1,0,0,?)")
+        .bind(other.organizationId, fixture.ownerId, other.adminId),
+      env.DB.prepare("UPDATE onboarding_records SET status='pm_review',checklist_json=? WHERE organization_id=?")
+        .bind(JSON.stringify(checklist), other.organizationId),
+    ]);
+    await expectStatus(await requestAs(await createSession(other.pmId), `/api/orgs/${other.organizationId}/onboarding/complete`, "POST"), 200);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM notifications WHERE user_id=? AND event_key IN (?,?)")
+      .bind(fixture.ownerId, `onboarding:${fixture.organizationId}:complete`, `onboarding:${other.organizationId}:complete`).first("n")).toBe(2);
+  });
+
+  it("rejects an old onboarding form without replacing a newer draft", async () => {
+    const fixture = await createOrganization({ onboardingStatus: "in_progress" });
+    const owner = await createSession(fixture.ownerId);
+    const path = `/api/orgs/${fixture.organizationId}/onboarding`;
+    const initial = (await (await requestAs(owner, path)).json() as { onboarding: { answers: Record<string, unknown> } }).onboarding.answers;
+    const newer = { companyName: "Newer draft", setupStep: 1 };
+    await expectStatus(await requestAs(owner, path, "PUT", { answers: newer, expectedAnswers: initial }), 200);
+    const stale = await requestAs(owner, path, "PUT", { answers: { companyName: "Old draft" }, expectedAnswers: initial });
+    await expectStatus(stale, 409);
+    expect(await stale.json()).toMatchObject({ error: "onboarding_changed_or_stale" });
+    expect(await (await requestAs(owner, path)).json()).toMatchObject({ onboarding: { answers: newer } });
+  });
+
   it("accepts validated onboarding files without malware scanning and keeps downloads tenant-scoped", async () => {
     const fixture = await createOrganization({
       onboardingStatus: "in_progress",
@@ -1561,6 +1822,82 @@ describe("platform acceptance rules", () => {
       ((await listing.json()) as { members: { id: string }[] }).members,
     ).toContainEqual(expect.objectContaining({ id: created.member.id }));
 
+    const permissionChange = await requestAs(
+      adminCookie,
+      `/api/orgs/${fixture.organizationId}/members/${created.member.id}/permissions`,
+      "PATCH",
+      {
+        canSubmit: false,
+        canApprove: true,
+        canManageMembers: false,
+        canManageBilling: true,
+      },
+    );
+    await expectStatus(permissionChange, 200);
+    const unchangedPermissions = await requestAs(
+      adminCookie,
+      `/api/orgs/${fixture.organizationId}/members/${created.member.id}/permissions`,
+      "PATCH",
+      {
+        canSubmit: false,
+        canApprove: true,
+        canManageMembers: false,
+        canManageBilling: true,
+      },
+    );
+    await expectStatus(unchangedPermissions, 200);
+    const permissionEmails = await env.DB.prepare(`SELECT json_extract(payload_json,'$.userId') AS user_id
+      FROM notification_outbox
+      WHERE organization_id=? AND event_key LIKE 'workflow:permission_changed:%'
+      ORDER BY created_at DESC`)
+      .bind(fixture.organizationId)
+      .all<{ user_id: string }>();
+    const permissionRecipients = permissionEmails.results.map(({ user_id }) => user_id);
+    expect(permissionRecipients).toContain(fixture.adminId);
+    expect(permissionRecipients).toContain(fixture.ownerId);
+    expect(permissionRecipients).not.toContain(created.member.id);
+    expect(await env.DB.prepare(`SELECT COUNT(*) AS count FROM notifications
+      WHERE organization_id=? AND user_id=? AND event_key LIKE 'permission:%'`)
+      .bind(fixture.organizationId, created.member.id)
+      .first<number>("count")).toBe(0);
+    const ownerCookie = await createSession(fixture.ownerId);
+    const [adminInboxResponse, ownerInboxResponse] = await Promise.all([
+      requestAs(adminCookie, "/api/notifications"),
+      requestAs(ownerCookie, "/api/notifications"),
+    ]);
+    const adminInbox = (await adminInboxResponse.json()) as { notifications: { event_key: string; title: string }[] };
+    const ownerInbox = (await ownerInboxResponse.json()) as { notifications: { event_key: string; title: string }[] };
+    expect(adminInbox.notifications).toContainEqual(expect.objectContaining({
+      event_key: expect.stringMatching(/^permission:/),
+      title: "Workspace member permissions changed",
+    }));
+    expect(ownerInbox.notifications).toContainEqual(expect.objectContaining({
+      event_key: expect.stringMatching(/^permission:/),
+      title: "Workspace member permissions changed",
+    }));
+
+    const ownerPermissionEvent = await env.DB.prepare(`SELECT event_key FROM notification_outbox
+      WHERE organization_id=? AND json_extract(payload_json,'$.userId')=?
+        AND json_extract(payload_json,'$.workflowEvent')='permission_changed'
+      ORDER BY created_at DESC LIMIT 1`)
+      .bind(fixture.organizationId, fixture.ownerId)
+      .first<{ event_key: string }>();
+    expect(ownerPermissionEvent).toBeTruthy();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE memberships SET client_role='member' WHERE organization_id=? AND user_id=?")
+        .bind(fixture.organizationId, fixture.ownerId),
+      env.DB.prepare("UPDATE notification_outbox SET created_at='2000-01-01T00:00:00.000Z',next_attempt_at=NULL WHERE event_key=?")
+        .bind(ownerPermissionEvent!.event_key),
+    ]);
+    await studioScheduled({ ...env, APP_MODE: "development" }, "manual");
+    expect(await env.DB.prepare("SELECT state,payload_json,last_error FROM notification_outbox WHERE event_key=?")
+      .bind(ownerPermissionEvent!.event_key)
+      .first()).toEqual({
+        state: "skipped",
+        payload_json: "{}",
+        last_error: "recipient_no_longer_authorized",
+      });
+
     const reset = await requestAs(
       adminCookie,
       `/api/admin/users/${created.member.id}/reset-password`,
@@ -1746,6 +2083,38 @@ describe("platform acceptance rules", () => {
     ).toEqual({ status: "pm_review", version });
   });
 
+  it("lets a client request written changes to the brief before work is queued", async () => {
+    const fixture = await createOrganization();
+    const requestId = await createRequest(fixture, "pm_review");
+    const path = `/api/orgs/${fixture.organizationId}/requests/${requestId}`;
+    const [pm, client] = await Promise.all([createSession(fixture.pmId), createSession(fixture.ownerId)]);
+    await env.DB.prepare(`INSERT INTO workflow_transitions
+      (organization_id, from_status, to_status, actor_role, client_visible, enabled) VALUES
+      (?, 'pm_review', 'brief_ready', 'pm', 1, 1),
+      (?, 'brief_ready', 'revision_requested', 'client_owner', 1, 1),
+      (?, 'revision_requested', 'brief_ready', 'pm', 1, 1)`)
+      .bind(fixture.organizationId, fixture.organizationId, fixture.organizationId).run();
+
+    const first = await requestAs(pm, `${path}/briefs`, "POST", { content: "Original direction for this client project." });
+    await expectStatus(first, 201);
+    const pending = await requestAs(client, `${path}/approvals`);
+    const { approvals } = await pending.json() as { approvals: Array<{ id: string; version: number }> };
+    const decision = await requestAs(client, `${path}/approvals/${approvals[0]!.id}/decision`, "POST", {
+      decision: "revision_requested", note: "Please focus on the new audience.", expectedRequestVersion: approvals[0]!.version,
+    });
+    await expectStatus(decision, 200);
+    const revised = await requestAs(pm, `${path}/briefs`, "POST", { content: "Revised direction for the new client audience." });
+    await expectStatus(revised, 201);
+    const history = await requestAs(client, `${path}/approvals`);
+    await expectStatus(history, 200);
+    expect(await history.json()).toMatchObject({ approvals: expect.arrayContaining([
+      expect.objectContaining({ state: "revision_requested", decision_note: "Please focus on the new audience." }),
+      expect.objectContaining({ state: "pending", approval_kind: "first_brief" }),
+    ]) });
+    const detail = await requestAs(client, path);
+    expect(await detail.json()).toMatchObject({ request: { status: "brief_ready", nextAction: { owner: "client", kind: "review_brief", canAct: true } } });
+  });
+
   it("runs a request from client submission through brief approval, specialist revision and final handoff", async () => {
     const fixture = await createOrganization({ plan: "foundation" });
     const specialistId = newId();
@@ -1837,6 +2206,26 @@ describe("platform acceptance rules", () => {
       }
     ).request;
     requestId = request.id;
+    const submissionMail = await env.DB.prepare(`SELECT payload_json FROM notification_outbox
+      WHERE event_key=?`).bind(`workflow:request_submitted:${requestId}:${fixture.pmId}`)
+      .first<{ payload_json: string }>();
+    expect(JSON.parse(submissionMail!.payload_json)).toMatchObject({
+      to: `${fixture.pmId}@test.invalid`,
+      workflowEvent: "request_submitted",
+      requestId,
+      path: `/app/clients/${fixture.organizationId}/requests/${requestId}`,
+    });
+    const actionFor = async (cookie: string) => {
+      const detailResponse = await requestAs(cookie, `${requestPath}/${requestId}`);
+      await expectStatus(detailResponse, 200);
+      const detail = (await detailResponse.json() as { request: { nextAction: unknown } }).request;
+      const listResponse = await requestAs(cookie, requestPath);
+      await expectStatus(listResponse, 200);
+      const listed = (await listResponse.json() as { requests: { id: string; nextAction: unknown }[] }).requests.find((item) => item.id === requestId);
+      expect(listed?.nextAction).toEqual(detail.nextAction);
+      return detail.nextAction;
+    };
+    expect(await actionFor(clientCookie)).toMatchObject({ owner: "studio", canAct: false });
     expect(request.status).toBe("submitted");
     const storedRequest = await env.DB.prepare(
       `SELECT status, version FROM requests WHERE organization_id = ? AND id = ?`,
@@ -1865,6 +2254,14 @@ describe("platform acceptance rules", () => {
       },
     );
     await expectStatus(briefResponse, 201);
+    const briefMail = await env.DB.prepare(`SELECT payload_json FROM notification_outbox
+      WHERE organization_id=? AND json_extract(payload_json,'$.requestId')=?
+        AND json_extract(payload_json,'$.workflowEvent')='brief_ready'`)
+      .bind(fixture.organizationId, requestId).first<{ payload_json: string }>();
+    expect(JSON.parse(briefMail!.payload_json)).toMatchObject({
+      to: `${fixture.ownerId}@test.invalid`,
+      workflowEvent: "brief_ready",
+    });
     const firstApprovals = await requestAs(
       clientCookie,
       `/api/orgs/${fixture.organizationId}/requests/${requestId}/approvals`,
@@ -1875,6 +2272,29 @@ describe("platform acceptance rules", () => {
       }
     ).approvals[0]!;
     expect(firstApproval.approval_kind).toBe("first_brief");
+    const prematureQueue = await requestAs(
+      pmCookie,
+      `/api/orgs/${fixture.organizationId}/requests/${requestId}/transition`,
+      "POST",
+      { toStatus: "queued", expectedVersion: firstApproval.version },
+    );
+    await expectStatus(prematureQueue, 409);
+    expect(await prematureQueue.json()).toEqual({ error: "approval_required_for_transition" });
+    expect(await actionFor(clientCookie)).toMatchObject({ owner: "client", kind: "review_brief", canAct: true });
+    const memberId = newId();
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO app_users (id, email, display_name, global_role) VALUES (?, ?, 'Read only client', 'client')").bind(memberId, `${memberId}@test.invalid`),
+      env.DB.prepare("INSERT INTO memberships (organization_id, user_id, client_role, can_submit, can_approve, can_manage_members, invited_by) VALUES (?, ?, 'member', 0, 0, 0, ?)").bind(fixture.organizationId, memberId, fixture.adminId),
+    ]);
+    const memberCookie = await createSession(memberId);
+    expect(await actionFor(memberCookie)).toMatchObject({ owner: "client", kind: "review_brief", canAct: false });
+    const approverId = newId();
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO app_users (id,email,display_name,global_role) VALUES (?,?,'Review approver','client')")
+        .bind(approverId, `${approverId}@test.invalid`),
+      env.DB.prepare("INSERT INTO memberships (organization_id,user_id,client_role,can_submit,can_approve,can_manage_billing,invited_by) VALUES (?,?,'member',1,1,0,?)")
+        .bind(fixture.organizationId, approverId, fixture.adminId),
+    ]);
     const firstDecision = await requestAs(
       clientCookie,
       `/api/orgs/${fixture.organizationId}/requests/${requestId}/approvals/${firstApproval.id}/decision`,
@@ -1882,6 +2302,7 @@ describe("platform acceptance rules", () => {
       { decision: "approved", expectedRequestVersion: firstApproval.version },
     );
     await expectStatus(firstDecision, 200);
+    expect(await actionFor(clientCookie)).toMatchObject({ owner: "studio", canAct: false });
     const queued = await requestAs(
       pmCookie,
       `/api/orgs/${fixture.organizationId}/requests/${requestId}/transition`,
@@ -1914,6 +2335,32 @@ describe("platform acceptance rules", () => {
     await expectStatus(taskResult, 201);
     const taskId = ((await taskResult.json()) as { task: { id: string } }).task
       .id;
+    const taskAssignmentMail = await env.DB.prepare(`SELECT payload_json FROM notification_outbox
+      WHERE organization_id=? AND json_extract(payload_json,'$.requestId')=?
+        AND json_extract(payload_json,'$.workflowEvent')='task_assigned'`)
+      .bind(fixture.organizationId, requestId).all<{ payload_json: string }>();
+    expect(taskAssignmentMail.results).toHaveLength(1);
+    expect(JSON.parse(taskAssignmentMail.results[0]!.payload_json)).toMatchObject({
+      to: `${specialistId}@test.invalid`,
+      workflowEvent: "task_assigned",
+      taskId,
+    });
+    expect(taskAssignmentMail.results[0]!.payload_json).not.toContain("approved brief");
+    await expectStatus(await requestAs(specialistCookie,
+      `/api/orgs/${fixture.organizationId}/tasks/${taskId}`, "PATCH",
+      { status: "blocked", blockReason: "Waiting on client assets" }), 200);
+    const blockedMail = await env.DB.prepare(`SELECT payload_json FROM notification_outbox
+      WHERE organization_id=? AND json_extract(payload_json,'$.requestId')=?
+        AND json_extract(payload_json,'$.workflowEvent')='task_blocked'`)
+      .bind(fixture.organizationId, requestId).first<{ payload_json: string }>();
+    expect(JSON.parse(blockedMail!.payload_json)).toMatchObject({
+      to: `${fixture.pmId}@test.invalid`,
+      workflowEvent: "task_blocked",
+    });
+    expect(blockedMail!.payload_json).not.toContain("Waiting on client assets");
+    await expectStatus(await requestAs(specialistCookie,
+      `/api/orgs/${fixture.organizationId}/tasks/${taskId}`, "PATCH",
+      { status: "in_progress", expectedVersion: 2 }), 200);
     const specialistSubmission = await requestAs(
       specialistCookie,
       `/api/orgs/${fixture.organizationId}/tasks/${taskId}`,
@@ -1943,6 +2390,15 @@ describe("platform acceptance rules", () => {
         .map(({ status }) => status)
         .sort(),
     ).toEqual([200, 409]);
+    const returnedMail = await env.DB.prepare(`SELECT payload_json FROM notification_outbox
+      WHERE organization_id=? AND json_extract(payload_json,'$.requestId')=?
+        AND json_extract(payload_json,'$.workflowEvent')='task_returned'`)
+      .bind(fixture.organizationId, requestId).first<{ payload_json: string }>();
+    expect(JSON.parse(returnedMail!.payload_json)).toMatchObject({
+      to: `${specialistId}@test.invalid`,
+      workflowEvent: "task_returned",
+    });
+    expect(returnedMail!.payload_json).not.toContain("Improve the first design proof");
     expect(
       await env.DB.prepare(
         "SELECT status,review_url FROM specialist_tasks WHERE id=?",
@@ -1970,6 +2426,12 @@ describe("platform acceptance rules", () => {
       200,
     );
     const deliveryPath = `/api/orgs/${fixture.organizationId}/requests/${requestId}/submit-deliverable`;
+    const deliveryVersion = await env.DB.prepare("SELECT version FROM requests WHERE id=?").bind(requestId).first<number>("version");
+    const staleVersion = await requestAs(pmCookie, deliveryPath, "POST", {
+      links: ["https://www.figma.com/design/first-review/Launch"], expectedVersion: deliveryVersion! - 1,
+    });
+    await expectStatus(staleVersion, 409);
+    expect(await staleVersion.json()).toEqual({ error: "request_changed_or_stale" });
     const staleLinks = await requestAs(pmCookie, deliveryPath, "POST", {
       links: ["https://www.figma.com/design/stale-review/Launch"],
     });
@@ -1986,8 +2448,40 @@ describe("platform acceptance rules", () => {
     ).toBe(0);
     const firstDelivery = await requestAs(pmCookie, deliveryPath, "POST", {
       links: ["https://www.figma.com/design/first-review/Launch"],
+      expectedVersion: deliveryVersion,
     });
     await expectStatus(firstDelivery, 201);
+    const firstDeliveryApproval = (await firstDelivery.json()) as { approval: { id: string } };
+    const deliveryMail = await env.DB.prepare(`SELECT json_extract(payload_json,'$.userId') AS user_id,payload_json FROM notification_outbox
+      WHERE organization_id=? AND json_extract(payload_json,'$.requestId')=?
+        AND json_extract(payload_json,'$.workflowEvent')='deliverable_shared'`)
+      .bind(fixture.organizationId, requestId).all<{ user_id: string; payload_json: string }>();
+    expect(deliveryMail.results.map((item) => item.user_id).sort()).toEqual([fixture.ownerId, approverId].sort());
+    expect(JSON.parse(deliveryMail.results.find((item) => item.user_id === fixture.ownerId)!.payload_json)).toMatchObject({
+      to: `${fixture.ownerId}@test.invalid`,
+      workflowEvent: "deliverable_shared",
+      eventId: firstDeliveryApproval.approval.id,
+    });
+    const revokedApproverEvent = `workflow:deliverable_shared:${firstDeliveryApproval.approval.id}:${approverId}`;
+    await env.DB.batch([
+      env.DB.prepare("UPDATE memberships SET can_approve=0 WHERE organization_id=? AND user_id=?")
+        .bind(fixture.organizationId, approverId),
+      env.DB.prepare("UPDATE notification_outbox SET created_at='2000-01-01T00:00:00.000Z',next_attempt_at=NULL WHERE event_key=?")
+        .bind(revokedApproverEvent),
+    ]);
+    await studioScheduled({ ...env, APP_MODE: "development" }, "manual");
+    expect(await env.DB.prepare("SELECT state,payload_json FROM notification_outbox WHERE event_key=?")
+      .bind(revokedApproverEvent).first()).toEqual({ state: "skipped", payload_json: "{}" });
+    expect(await env.DB.prepare(`SELECT COUNT(*) AS count FROM notifications
+      WHERE organization_id=? AND request_id=? AND user_id=? AND event_key=?`)
+      .bind(fixture.organizationId, requestId, memberId,
+        `request:${requestId}:version:${deliveryVersion! + 1}:${memberId}`)
+      .first<number>("count")).toBe(0);
+    expect(await actionFor(clientCookie)).toMatchObject({ owner: "client", kind: "review_deliverable", canAct: true });
+    expect(await actionFor(memberCookie)).toMatchObject({ owner: "client", kind: "review_deliverable", canAct: false });
+    await env.DB.prepare("UPDATE workflow_transitions SET enabled=0 WHERE organization_id=? AND from_status='client_review' AND actor_role='client_owner'").bind(fixture.organizationId).run();
+    expect(await actionFor(clientCookie)).toMatchObject({ owner: "studio", canAct: false, label: expect.stringContaining("enable") });
+    await env.DB.prepare("UPDATE workflow_transitions SET enabled=1 WHERE organization_id=? AND from_status='client_review' AND actor_role='client_owner'").bind(fixture.organizationId).run();
     const blockedDelivery = await requestAs(
       pmCookie,
       `/api/orgs/${fixture.organizationId}/requests/${requestId}/transition`,
@@ -2041,6 +2535,14 @@ describe("platform acceptance rules", () => {
       expectedRequestVersion: deliverableApproval.version,
     });
     await expectStatus(revision, 200);
+    const decisionMail = await env.DB.prepare(`SELECT json_extract(payload_json,'$.userId') AS user_id,payload_json FROM notification_outbox
+      WHERE organization_id=? AND json_extract(payload_json,'$.requestId')=?
+        AND json_extract(payload_json,'$.workflowEvent')='client_decision'
+        AND json_extract(payload_json,'$.eventId')=?`)
+      .bind(fixture.organizationId, requestId, deliverableApproval.id)
+      .all<{ user_id: string; payload_json: string }>();
+    expect(decisionMail.results.map((item) => item.user_id).sort()).toEqual([fixture.pmId, specialistId].sort());
+    expect(decisionMail.results.every((item) => !item.payload_json.includes(loomUrl))).toBe(true);
     let currentRequest = (
       (await requestAs(
         pmCookie,
@@ -2186,6 +2688,19 @@ describe("platform acceptance rules", () => {
       { toStatus: "delivered", expectedVersion: currentRequest.version },
     );
     await expectStatus(delivered, 200);
+    const finalDeliveryMail = await env.DB.prepare(`SELECT json_extract(payload_json,'$.userId') AS user_id
+      FROM notification_outbox WHERE organization_id=? AND json_extract(payload_json,'$.requestId')=?
+        AND json_extract(payload_json,'$.workflowEvent')='request_delivered'`)
+      .bind(fixture.organizationId, requestId).all<{ user_id: string }>();
+    expect(finalDeliveryMail.results.map((item) => item.user_id).sort())
+      .toEqual([fixture.ownerId, memberId, approverId].sort());
+    expect(await actionFor(clientCookie)).toMatchObject({ owner: "complete", canAct: false });
+    expect(await env.DB.prepare(
+      "SELECT released_at, release_reason FROM lane_allocations WHERE organization_id=? AND request_id=?",
+    ).bind(fixture.organizationId, requestId).first()).toMatchObject({
+      released_at: expect.any(String),
+      release_reason: "Request delivered",
+    });
     const released = await requestAs(
       pmCookie,
       `/api/orgs/${fixture.organizationId}/requests/${requestId}/release-lane`,
@@ -2521,6 +3036,39 @@ describe("platform acceptance rules", () => {
         .run(),
       /task_assignment_not_eligible/,
     );
+  });
+
+  it("limits request notes and history to authorized viewers", async () => {
+    const fixture = await createOrganization();
+    const other = await createOrganization();
+    const requestId = await createRequest(fixture, "queued");
+    const pm = await createSession(fixture.pmId);
+    const client = await createSession(fixture.ownerId);
+    const otherPm = await createSession(other.pmId);
+    const otherClient = await createSession(other.ownerId);
+    const path = `/api/orgs/${fixture.organizationId}/requests/${requestId}`;
+
+    await expectStatus(await requestAs(pm, `${path}/comments`, "POST", {
+      body: "Private production instruction", visibility: "internal",
+    }), 201);
+    await env.DB.prepare(`INSERT INTO comments (id, organization_id, request_id, author_user_id, body, visibility)
+      VALUES (?, ?, ?, ?, 'Previously shared note', 'client')`)
+      .bind(newId(), fixture.organizationId, requestId, fixture.pmId).run();
+
+    const staffNotes = await requestAs(pm, `${path}/comments`);
+    await expectStatus(staffNotes, 200);
+    expect(await staffNotes.json()).toMatchObject({ comments: expect.arrayContaining([
+      expect.objectContaining({ body: "Private production instruction" }),
+      expect.objectContaining({ body: "Previously shared note" }),
+    ]) });
+    const clientNotes = await requestAs(client, `${path}/comments`);
+    await expectStatus(clientNotes, 200);
+    expect(await clientNotes.json()).toMatchObject({ comments: [expect.objectContaining({ body: "Previously shared note" })] });
+    for (const cookie of [otherPm, otherClient]) {
+      await expectStatus(await requestAs(cookie, path), 404);
+      await expectStatus(await requestAs(cookie, `${path}/comments`), 404);
+      await expectStatus(await requestAs(cookie, `${path}/events`), 404);
+    }
   });
 
   it("keeps internal return instructions private even when a transition is configured as client visible", async () => {

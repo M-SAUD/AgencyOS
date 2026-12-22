@@ -2,57 +2,57 @@
 
 The request-to-delivery and security follow-up is tracked in [Workflow improvement tracker](docs/WORKFLOW_IMPROVEMENT_TRACKER.md).
 
-Status: last Worker deployment `5d21b8fa-f66f-4875-9e49-9ebf59e8fd9c` on 2026-12-01. Production D1 migrations 0031–0033 were applied on 2026-12-02 after a private export. GitHub `main` is synchronized with the local branch; no matching production Worker release is confirmed. A read-only check on 2026-12-03 found zero users, organizations and requests and bootstrap `pending`; first-admin setup remains pending. Owner reports Workers Builds dashboard setup; verify its build history. Email sender and live delivery remain pending.
+Status checked 2026-12-22. Worker version 9e6bc064-69d8-4f41-85be-04fe4a5ab55e remains deployed. D1 migrations 0034–0037 are applied; health and anonymous auth return 200, anonymous studio setup returns 401, and the foreign-key check is clean. The full local typecheck, test suite (80 tests) and production build passed again on December 22. The Worker side of Brevo is deployed, but sender/list/API configuration is missing; the public config reports that the resource catalog, delivery and signup are not ready, and the resource routes return 404. A browser check confirmed the public home page and portal sign-in load. Remote D1 still has zero users, organizations and requests, with bootstrap pending.
+Use the [workflow improvement tracker](docs/WORKFLOW_IMPROVEMENT_TRACKER.md#current-production-check) for current release gates and verification results.
 
 | ID | Work | Status | Acceptance |
 | --- | --- | --- | --- |
 | DATA-1 | Versioned products, agreements, capacity pools, billing | Implemented | Legacy history preserved; agreement snapshots control work |
 | UI-1 | Routing, shell, branding, centered dialogs | Implemented | Refresh/back work; no horizontal overflow |
-| UI-2 | Profiles and studio/client settings | Implemented locally; unshipped updates | Avatars remain private; accepted uploads carry an explicit malware_scan_skipped flag |
+| UI-2 | Profiles and studio/client settings | Implemented and deployed; profile/avatar smoke check pending | Avatars remain private; accepted uploads carry an explicit malware_scan_skipped flag |
 | WORK-1 | Request wizard and Kanban | Implemented | Clients cannot change status; task moves authorized |
 | WORK-2 | Templates, onboarding, assignments | Implemented | PM confirms assignments; all tasks gate parent review |
-| TEAM-1 | Admin-managed PM teams and scoped task assignment | Migration 0031 applied to production; Worker deployment pending | PMs only assign active roster members on clients they manage; existing assignments persist |
-| CLIENT-1 | Client onboarding checklist, dashboard, admin logo and reports | Migration 0032 applied to production; Worker deployment pending | Checklist/dashboard code is in this release; admins can add client checklist items and configure reports after the Worker is deployed |
-| NOTIFY-1 | Pending onboarding/request reminders and client reports | Implemented locally; not deployed | Reminder digest starts after three days, then at most once each three days while an action remains. Monthly report and workspace-anniversary emails are disabled until admin selects a recipient per client. |
-| ANALYTICS-1 | Optional PostHog usage analytics | Implemented locally; not deployed | Disabled without a key; each user opts in. Event allowlist only, no autocapture or session replay. MIT app works without PostHog. |
+| TEAM-1 | Admin-managed PM teams and scoped task assignment | Migration 0031 applied; Worker deployed; role checks pending | PMs only assign active roster members on clients they manage; existing assignments persist |
+| CLIENT-1 | Client onboarding checklist, dashboard, admin logo and reports | Migrations 0032–0033 applied; Worker deployed; authenticated smoke check pending | Checklist/dashboard code is live; admins can add client checklist items and configure reports after sign-in |
+| NOTIFY-1 | Pending onboarding/request reminders and client reports | Implemented and deployed; live mail setup pending | Reminder digest starts after three days, then at most once each three days while an action remains. Monthly report and workspace-anniversary emails are disabled until admin selects a recipient per client. |
+| ANALYTICS-1 | Optional PostHog usage analytics | Implemented and deployed; optional key not configured | Disabled without a key; each user opts in. Event allowlist only, no autocapture or session replay. |
 | BILL-1 | Invoices, milestones, recurring drafts | Implemented | Accurate totals; duplicate schedules cannot bill twice |
 | INT-1 | Email, invitations, Slack and retries | Implemented; live setup pending | Local preview; live delivery requires configured bindings |
-| FILE-1 | Direct private uploads without malware scanner | Migration 0033 applied to production; Worker deployment and upload smoke check pending | Extension, declared media type, signature, size and per-record count are validated. Defaults: 20 MiB/file, 10 files/record, avatar 5 MiB, logo 2 MiB. No malware scan; audit/data flag is set for accepted files. |
-| QA-1 | Integration checks, build and visual review | Ongoing | All 39 tests, TypeScript checks, production build, local migration and Wrangler dry run passed. Live browser/upload and post-deploy role checks remain pending. |
+| FILE-1 | Direct private uploads without malware scanner | Migration 0033 applied; Worker deployed; upload smoke check pending | Extension, declared media type, signature, size and per-record count are validated. Defaults: 20 MiB/file, 10 files/record, avatar 5 MiB, logo 2 MiB. No malware scan; audit/data flag is set for accepted files. |
+| QA-1 | Integration checks, build and visual review | Local checks pass; production health/auth and schema verified | 80 tests, TypeScript, production build and Wrangler dry run pass. Authenticated role, upload and physical-device checks remain pending first-admin setup. |
 | DOC-1 | Operating guide and risk register | Implemented | Setup, roles and commercial rules documented |
-| DOC-2 | Deployment, first-user and daily usage guides | Updated for 2026-12-01 release | README release order, interactive setup, role navigation and external setup blockers documented |
+| DOC-2 | Deployment, first-user and daily usage guides | Updated for 2026-12-21 release | Release order, interactive setup, role navigation and external setup blockers documented |
 | LEGAL-1 | Terms, IP handoff, project portfolio permission | Drafts prepared; owner model confirmed | Zellink/Sri Lanka/contact filled; address/legal form, law/courts and legal review pending |
 | LEGAL-2 | Product scope schedules | Templates prepared; service list pending | Confirmed 1/2/3 base lanes; no service menus/prices invented |
 | LEGAL-3 | Signed terms/IP evidence and consent registry in app | Not implemented | Use controlled external signatures/register; app login/change approval is not full contract acceptance |
 | INT-2 | Cloudflare integration/price audit | Updated 2026-12-01 | Live bindings and blockers checked; current official free/paid limits in docs/CLOUDFLARE_AUDIT.md |
 | OBS-1 | Cloudflare debug logs and operational analytics | Deployed 2026-12-01 | Structured API, error and job events are stored in Workers Logs; privacy controls, dashboard steps and pricing in docs/LOGGING_AND_ANALYTICS.md |
-| FILE-2 | Malware-scanner removal and upload policy | Owner decision accepted; implemented locally | Scanner Container/Queue bindings removed. Historical scan tables remain unused for migration compatibility. R2 stays private and permission-checked. |
-| NOTIFY-2 | Email/browser-push workflow alerts | Recipient list approved; event delivery pending | See [notification matrix](docs/NOTIFICATIONS.md). Ten events and audiences are confirmed; email sender and event mapping must be configured and verified. |
-| CI/CD-1 | [HIGH] Connect the repo to Cloudflare Workers Builds and replace manual Wrangler deploys | Owner reports dashboard setup; this push to `main` will verify the production build connection | Confirm reviewed commit, successful build/deploy, branch settings and release order; migrations 0031–0033 are already applied |
+| FILE-2 | Malware-scanner removal and upload policy | Owner decision accepted; Worker deployed | Scanner Container/Queue bindings removed. Historical scan tables remain unused for migration compatibility. R2 stays private and permission-checked; production upload/download smoke checks remain pending. |
+| NOTIFY-2 | Email/browser-push workflow alerts | Event wiring deployed; live delivery pending | See [notification matrix](docs/NOTIFICATIONS.md). Approved events and audiences are implemented; configure and verify live email and push providers. |
+| CI/CD-1 | [HIGH] Connect the repo to Cloudflare Workers Builds and replace manual Wrangler deploys | Direct Wrangler release deployed; Git-triggered build unverified | Confirm reviewed commit, successful build/deploy and branch settings; keep D1 migration as a separate release step |
 
 ## External readiness
 
-- **High priority:** verify this GitHub `main` push triggers Cloudflare Workers Builds on the existing Worker. The active `M-SAUD` account has access; see [setup steps](docs/GITHUB_CLOUDFLARE_DEPLOY.md).
-- Cloudflare Email Service: verify sender domain, set EMAIL_FROM, and test. Free sends only to verified destinations; Workers Paid allows other recipients. Set up after the ten-event email matrix is implemented.
+- **High priority:** verify the Git-connected Cloudflare Workers Build and branch protections; this release used direct Wrangler, so Git-triggered deployment remains unverified. See [setup steps](docs/GITHUB_CLOUDFLARE_DEPLOY.md).
+- Cloudflare Email Service: verify the sender domain, set EMAIL_FROM, and test delivery. Free sends only to verified destinations; Workers Paid allows other recipients. The event matrix is implemented; live delivery remains pending provider setup.
 - Slack: bot token, internal channel and client channel IDs.
-- Production D1 migration 0033 is applied, but file upload code is not live until this Worker release succeeds. Then confirm private R2 storage, sharing, download authorization and extension/size/count limits with safe sample files. No malware scanner is planned by owner decision.
+- The Worker is deployed with upload support and migrations 0033–0037 applied. Confirm private R2 storage, sharing, download authorization and extension/size/count limits with safe sample files after first-admin setup. No malware scanner is planned by owner decision.
 - Invoices: approved prices, currency, tax treatment, business identity and payment instructions.
-- Production access: read-only verification on 2026-12-03 found zero users, organizations and requests and bootstrap `pending`; create the first admin interactively after the Worker release.
+- Production access: bootstrap remains pending; create the first admin interactively after the Worker release. The human owner enters the email and password in the private bootstrap prompt. See [first user setup](docs/FIRST_USER.md).
 
 ## Validation
 
-- TypeScript checks and production Vite build passed.
-- 36 integration tests passed, including workflow, commerce and security cases.
-- D1 migrations through 0033 are applied locally and in production; this push is pending Worker deployment.
-- Wrangler core deployment dry run passed against the no-scanner configuration; no production deployment was made.
-- Browser checks: profile editing/saving; catalog/dialogs; URL navigation; request filters; desktop/mobile request dialog containment and one overlay; built Worker SPA deep link.
+- On December 22, TypeScript checks, the production Vite build, and all 9 test files / 80 tests passed.
+- Production D1 migrations 0034-0037 were applied after a private export; Wrangler reports no pending migrations and foreign_key_check returned no rows.
+- Wrangler core dry run and direct production deployment completed; version 9e6bc064-69d8-4f41-85be-04fe4a5ab55e is live.
+- Browser checks cover profile editing/saving; catalog/dialogs; URL navigation; request filters; desktop/mobile request dialog containment and one overlay; the Worker SPA deep link; and, on December 22, the public homepage, portal sign-in and failing public resource routes.
 - Frontend output split into React, UI, motion, board and application chunks; no oversized-chunk warning.
-- The earlier typography audit found Montserrat and Playfair styles inconsistent across the app; the current update replaces them with a clean system sans stack.
+- The typography update replaces inconsistent Montserrat and Playfair styling with a system sans stack.
 - Live email and Slack delivery have not been exercised without the required external configuration.
-- Production received the follow-up application and migrations through 0030 in the core deployment; see the latest deployment record.
-- Current Worker version `5d21b8fa-f66f-4875-9e49-9ebf59e8fd9c` also includes persistent structured Logs and Issues detection. A live API event was observed after deployment.
-- All 39 local tests passed after fixing a reminder-query syntax error and updating the upload test for unscanned accepted files. TypeScript, production build, local migration and Wrangler core dry run passed. Production D1 is at 0033; the Worker release is pending the GitHub build.
-- Typography has been moved to the system sans stack, with a clearer 14px base size and consistent heading weights; Montserrat and Playfair font packages were removed. Typecheck and production build pass. A rendered browser pass was not possible in this session because the computer-use browser host was unavailable.
+- The December 1 rollout details below are historical and superseded by the December 21 deployment and December 22 checks above.
+- Earlier deployment observation: Worker version 5d21b8fa-f66f-4875-9e49-9ebf59e8fd9c emitted structured Logs and Issues events after its December 1 deployment.
+- Earlier 39-test notes are superseded by the latest 80-test release verification above.
+- Typography uses the system sans stack, a 14px base size and consistent heading weights; Montserrat and Playfair font packages were removed. Typecheck and production build pass. The December 22 browser pass used the installed browser automation CLI after the computer-use host was unavailable.
 
 ## Documentation / integration audit follow-up
 
@@ -62,6 +62,6 @@ Status: last Worker deployment `5d21b8fa-f66f-4875-9e49-9ebf59e8fd9c` on 2026-12
 - Owner decisions incorporated: final paid work belongs to client; reusable materials/unused concepts stay with Zellink; publicity permission is agreed separately per project. Exact service lists and remaining legal fields are pending.
 - See [contract decisions](legal/README.md), [deployment](README.md), [first user](docs/FIRST_USER.md), [user guide](docs/USER_GUIDE.md) and [audit/limits](docs/CLOUDFLARE_AUDIT.md).
 
-## Completed core production rollout â€” 2026-12-01
+## Historical snapshot: completed core production rollout — 2026-12-01
 
-A private D1 export preceded the December 1 migration. Migrations 0028â€“0030 applied; remote foreign-key checks passed. That Worker used the earlier upload-disabled policy. Migrations 0031â€“0033 and direct uploads are local changes and must be reviewed/released separately. Bootstrap was pending with zero users at the last production check.
+A private D1 export preceded the December 1 migration. Migrations 0028–0030 applied; remote foreign-key checks passed. That Worker used the earlier upload-disabled policy. Migrations 0031–0033 and direct uploads are local changes and must be reviewed/released separately. Bootstrap was pending with zero users at the last production check.

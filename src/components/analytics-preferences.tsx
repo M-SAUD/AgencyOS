@@ -22,7 +22,7 @@ export function AnalyticsPreferences({ userId }: { userId: string }) {
   return (
     <Card className="settings-panel analytics-preferences">
       <div className="analytics-heading"><BarChart3 size={18} /><h2>Optional product analytics</h2></div>
-      <p>Help Zellink improve navigation and setup. Analytics are off until you turn them on.</p>
+      <p>Help improve navigation and setup. Analytics are off until you turn them on.</p>
       <p>Only the workspace section, your role, and a few checklist or request actions are sent. Names, email addresses, request titles, comments, file links and content are never included. Automatic page capture and session replay are off.</p>
       <label className="analytics-toggle">
         <input

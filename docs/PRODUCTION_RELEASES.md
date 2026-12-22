@@ -2,7 +2,7 @@
 
 ## What a repository push does
 
-The owner reports Workers Builds dashboard setup is complete; this push to `main` will verify the connection. If the build does not appear in Cloudflare, finish the steps in [the GitHub connection guide](GITHUB_CLOUDFLARE_DEPLOY.md). After connection, pushes to the configured production branch trigger the build and deploy commands. Protect that branch and run typecheck, tests and the production build before deployment. Do not enable preview builds until a separate preview Worker, database and bucket exist.
+Status checked December 22, 2026: the latest production release used direct Wrangler deployment; the Git-triggered Workers Builds path remains unverified. The current version and live health checks are recorded in the [workflow tracker](WORKFLOW_IMPROVEMENT_TRACKER.md#current-production-check). After confirming the configured branch and build settings, a push to that branch should run the build and deploy commands. Protect the branch and require typecheck, tests and the production build before deployment. Do not enable preview builds until a separate preview Worker, database and bucket exist.
 
 ### Advantages of Git-based Cloudflare deploys
 
@@ -14,7 +14,7 @@ The owner reports Workers Builds dashboard setup is complete; this push to `main
 ### Trade-offs
 
 - A production-branch push can publish immediately. Without branch rules and review, a mistake also ships immediately.
-- Cloudflareâ€™s build settings live in the Cloudflare project and must be maintained with the repoâ€™s Wrangler configuration.
+- Cloudflare’s build settings live in the Cloudflare project and must be maintained with the repo’s Wrangler configuration.
 - A successful code build does not prove that D1 migrations, email, R2 or scheduled integrations are ready.
 - Secret values remain in Cloudflare. Build-time Vite variables are separate from runtime Worker secrets.
 - D1 migrations are intentionally not run by the current deploy command; they remain a reviewed release step.
@@ -39,7 +39,7 @@ For this repo, keep Wrangler as an emergency/recovery path and use the protected
 5. Deploy the matching Worker/frontend commit and verify health, the applied migration list, foreign-key checks and key role-based flows.
 6. Record the commit, migration number, backup location, checks and known limitations in a dated deployment note.
 
-Wrangler records applied migration names in D1â€™s migration table and applies outstanding migration files in order. Cloudflare documents that a failed migration is rolled back and a successful migration remains recorded. In a non-interactive CI environment, the prompt is skipped, so use a separate approved migration action rather than adding it to every push.
+Wrangler records applied migration names in D1’s migration table and applies outstanding migration files in order. Cloudflare documents that a failed migration is rolled back and a successful migration remains recorded. In a non-interactive CI environment, the prompt is skipped, so use a separate approved migration action rather than adding it to every push.
 
 Cloudflare references: [D1 migrations](https://developers.cloudflare.com/d1/reference/migrations/), [Wrangler D1 commands](https://developers.cloudflare.com/workers/wrangler/commands/d1/) and [D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/).
 
@@ -52,4 +52,11 @@ Cloudflare references: [D1 migrations](https://developers.cloudflare.com/d1/refe
 
 ## Current release state
 
-Production D1 migrations through 0033 were applied on 2026-12-02 after a private export; the latest Worker source is pushed, but no matching Worker release is confirmed. Wrangler reports no pending migrations. A read-only check on 2026-12-03 found zero users, organizations and requests and bootstrap `pending`. The first admin and email sender setup remain pending. See the [deployment tracker](../IMPLEMENTATION_TRACKER.md) and [GitHub connection steps](GITHUB_CLOUDFLARE_DEPLOY.md).
+Verified December 21, 2026, after production release:
+
+- Worker version 9e6bc064-69d8-4f41-85be-04fe4a5ab55e is deployed to app.zellinkstudio.com with the existing scheduled trigger.
+- The deployed update passed typecheck, 9 test files / 80 tests, production build and Wrangler dry run.
+- A private D1 export was saved at .secrets/pre-workflow-2026-12-21.sql before applying migrations 0034–0037. Wrangler reports no pending migrations; a query found all new tables and PRAGMA foreign_key_check returned no rows.
+- GET /api/health and anonymous GET /api/auth/status return 200. The unauthenticated /api/admin/studio-setup route returns 401 (the earlier 500 is resolved); the unauthenticated admin leads route returns 403. GET /api/marketing/config returns 200 for the configured marketing-site origin and reports `resourceCatalogReady:false`, `deliveryReady:false` and `marketingSignupReady:false` because the public catalog returns 404 and Brevo settings are absent.
+- First-admin bootstrap is still pending. The last pre-release check found zero application users, and no account was created during release. Authenticated role and physical-device checks remain pending.
+- The December 21 Pages project list found no Zellink marketing-site project; the current Worker secret-name list has no Brevo API/webhook secret. Pages, Brevo DNS/sender/list setup and recipient email delivery remain unverified. Git-triggered Workers Builds were not used or verified.

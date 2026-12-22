@@ -67,7 +67,9 @@ INSERT OR IGNORE INTO specialist_tasks (id, organization_id, request_id, title, 
 VALUES ('demo-task-email-draft', 'demo-morrow-goods', 'demo-request-progress', 'Draft email sequence', 'Internal work assignment for demo only.', 'in_progress', 'demo-pm');
 
 INSERT OR IGNORE INTO task_assignments (id, organization_id, task_id, specialist_user_id, assigned_by, reason)
-VALUES ('demo-task-assignment', 'demo-morrow-goods', 'demo-task-email-draft', 'demo-specialist', 'demo-pm', 'Synthetic demo assignment');
+SELECT 'demo-task-assignment', 'demo-morrow-goods', 'demo-task-email-draft', 'demo-specialist', 'demo-pm', 'Synthetic demo assignment'
+WHERE NOT EXISTS (SELECT 1 FROM task_assignments WHERE id = 'demo-task-assignment')
+  AND EXISTS (SELECT 1 FROM specialist_tasks WHERE id = 'demo-task-email-draft' AND status IN ('assigned', 'in_progress'));
 
 INSERT OR IGNORE INTO comments (id, organization_id, request_id, author_user_id, body, visibility)
 VALUES ('demo-comment-review', 'demo-morrow-goods', 'demo-request-review', 'demo-pm', 'This is fictional sample activity. Approve the first direction or request a revision.', 'client');
@@ -82,6 +84,7 @@ VALUES
   ('demo-morrow-goods', 'needs_client_info', 'submitted', 'client_owner', 1, 1, 'demo'),
   ('demo-morrow-goods', 'needs_client_info', 'submitted', 'client_member', 1, 1, 'demo'),
   ('demo-morrow-goods', 'pm_review', 'brief_ready', 'pm', 1, 1, 'demo'),
+  ('demo-morrow-goods', 'brief_ready', 'queued', 'pm', 1, 1, 'demo'),
   ('demo-morrow-goods', 'brief_ready', 'queued', 'client_owner', 1, 1, 'demo'),
   ('demo-morrow-goods', 'brief_ready', 'queued', 'client_member', 1, 1, 'demo'),
   ('demo-morrow-goods', 'in_progress', 'internal_review', 'specialist', 0, 1, 'demo'),
@@ -101,7 +104,23 @@ SET status = 'internal_review', version = version + 1, updated_by = 'demo-pm', l
     last_transition_reason = 'Synthetic sample activity', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 WHERE id = 'demo-request-review' AND organization_id = 'demo-morrow-goods' AND status = 'in_progress';
 
+-- The review transition requires a version-matched delivery package, even when
+-- the specialist has no link to include. Only create it for the seed's own transition.
+INSERT OR IGNORE INTO approvals
+  (id, organization_id, request_id, approval_kind, state, submitted_version, deliverables_json)
+SELECT 'demo-deliverable-approval', organization_id, id, 'deliverable', 'pending', version + 1, '[]'
+FROM requests
+WHERE id = 'demo-request-review' AND organization_id = 'demo-morrow-goods'
+  AND status = 'internal_review' AND last_transition_reason = 'Synthetic sample activity';
+
 UPDATE requests
 SET status = 'client_review', version = version + 1, updated_by = 'demo-pm', last_transition_role = 'pm',
     last_transition_reason = 'Synthetic sample activity', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-WHERE id = 'demo-request-review' AND organization_id = 'demo-morrow-goods' AND status = 'internal_review';
+WHERE id = 'demo-request-review' AND organization_id = 'demo-morrow-goods' AND status = 'internal_review'
+  AND last_transition_reason = 'Synthetic sample activity';
+
+UPDATE agreements
+SET terms_json=json_set(terms_json, '$.services', json_array('Web design', 'Email strategy', 'Brand strategy')),
+    version=version+1
+WHERE id='legacy-demo-morrow-goods' AND organization_id='demo-morrow-goods'
+  AND COALESCE(json_array_length(terms_json, '$.services'), 0)=0;

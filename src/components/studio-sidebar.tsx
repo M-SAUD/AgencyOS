@@ -1,5 +1,6 @@
 ﻿import { Link } from "react-router-dom";
 import { CircleHelp, LogOut, X, type LucideIcon } from "lucide-react";
+import { useStudioBrand } from "../lib/studio-brand";
 import {
   Sidebar,
   SidebarContent,
@@ -46,19 +47,19 @@ const groupFor = (id: string) =>
           "company",
           "profile",
           "studio-teams",
+          "marketing-leads",
         ].includes(id)
       ? "Manage"
       : "Workspace";
 export function StudioSidebar(p: Props) {
   const { isMobile, setOpenMobile } = useSidebar();
+  const brand = useStudioBrand();
   return (
     <Sidebar collapsible="icon" className="studio-sidebar">
       <SidebarHeader className="studio-sidebar-header">
         <div className="studio-sidebar-brand brand-lockup">
-          <img src="/zellink-logo.png" alt="" />
-          <strong>
-            Zellink<span>Studio</span>
-          </strong>
+          {brand.logoPath && <img src={brand.logoPath} alt="" />}
+          <strong>{brand.name}</strong>
           <button
             className="studio-sidebar-close"
             type="button"

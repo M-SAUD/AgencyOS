@@ -4,6 +4,8 @@ AgencyOS is open-source under the MIT license. Its supported deployment uses Clo
 
 This guide deploys a separate instance. Do not reuse Zellink's Worker name, database ID, R2 bucket, domain, secrets, client data or brand assets.
 
+The separate-resource configuration below is a starting point. Studio identity, invoice branding, app links and the initial timezone are configurable as described below. The optional marketing integration remains Zellink-specific and is disabled in the example. Review your configuration and verify the deployment before inviting clients.
+
 ## 1. Try a local demo
 
 Install Node.js 22.12 or newer, clone your fork, and install the locked dependencies:
@@ -48,7 +50,17 @@ wrangler d1 create agency-os
 wrangler r2 bucket create agency-os-files
 ```
 
-Copy the returned D1 database ID into `wrangler.selfhost.jsonc`. Set the database name and bucket name there too. Replace `YOUR-SUBDOMAIN`, `your-marketing-site.example`, and the Worker name/domain with values from your own Cloudflare account. Enable the `workers.dev` subdomain or attach your own domain before relying on the `APP_URL` value. If you do not have a separate marketing site, set `MARKETING_SITE_ORIGIN` to the app origin.
+Copy the returned D1 database ID into `wrangler.selfhost.jsonc`. Set the database name and bucket name there too. Replace `YOUR-SUBDOMAIN`, `your-marketing-site.example`, and the Worker name/domain with values from your own Cloudflare account. For a `workers.dev` URL, use `https://<Worker name>.<account subdomain>.workers.dev`; keep `<Worker name>` identical to the config's `name` value. Enable the `workers.dev` subdomain or attach your own domain before relying on the `APP_URL` value. If you do not have a separate marketing site, set `MARKETING_SITE_ORIGIN` to the app origin.
+
+Set `STUDIO_TIMEZONE` to an IANA timezone such as `Europe/London`. It supplies the initial studio calendar and the default timezone for new clients; the studio calendar can subsequently be changed in settings. Billing and scheduled agreement dates follow that saved calendar. A named production studio must set `APP_URL` to its HTTPS origin without a path, credentials, query or fragment: links in invitations and invoices require its own public origin.
+
+Set `STUDIO_NAME` and `STUDIO_SHORT_NAME` for the app shell, sign-in, and Worker-generated account and commercial emails. `STUDIO_LOGO_PATH` may be empty or a same-origin asset path included in the build. Set `INVOICE_PREFIX` to 1–10 uppercase ASCII letters or digits before issuing invoices. `INVOICE_LOGO_PATH` may be empty to omit the PDF logo, or a same-origin PNG asset path included in the build. Keep the prefix stable once invoices have been issued. Invoice legal details are captured separately from studio settings when an invoice is issued; these variables do not replace those details. If identity values are omitted, the code falls back to neutral values: “Studio workspace”, UTC, the `INV` prefix and no logo. Zellink's deployment configs explicitly retain its name, timezone, `ZEL` prefix and logo paths.
+
+Keep `SESSION_COOKIE_STEM` stable between deployments so existing sessions continue to work. The example uses `agencyos_session`; production adds the required `__Host-` prefix and `Secure` attribute. Zellink's configs use `zellink_session` to preserve its existing cookie name.
+
+The Worker also serves the installed-app manifest and notification title using the configured name. Without a studio logo, the manifest uses the generic SVG icon. Verify installation and icon requirements on the browsers and devices you support; the template does not yet generate the full set of platform-specific PNG icons.
+
+The self-host example sets `MARKETING_ENABLED` to `false`, and the runtime defaults it to off. The current marketing lead and consent integration contains Zellink-specific content and is not a general studio integration; leave it disabled until it has been adapted and verified for your studio. Zellink's deployment files explicitly enable it.
 
 The template starts with Turnstile disabled. To turn it on, create your own Turnstile widget, set its site key and production hostname in this config, then put its secret into Worker Secrets as `TURNSTILE_SECRET`. Never put that secret in this JSONC file. Production hostnames must not include `localhost` or `127.0.0.1`.
 
@@ -94,12 +106,15 @@ The template uses a Workers `workers.dev` URL. If you attach a custom domain, se
 Do not run `seeds/demo.sql` against production and do not add users by editing D1 rows. After the Worker is deployed and migrations are applied:
 
 1. Create `.secrets/production-bootstrap` with the same one-time value as the Worker's `BOOTSTRAP_SECRET`.
-2. Run `scripts/bootstrap-production.ps1 -BaseUrl https://YOUR_APP_DOMAIN`.
-3. Enter the first administrator's email, display name and a unique password when prompted. The script sends a single HTTPS request to your app; it does not expose the password in the URL or seed SQL.
-4. Sign in, then remove `BOOTSTRAP_SECRET` from the Worker and delete `.secrets/production-bootstrap`.
-5. Create staff and client accounts from the app using invitations. Create clients, products, agreements and projects through the admin workspace.
+2. Check the target account and database using `wrangler whoami` and `wrangler d1 execute DB --remote --config wrangler.selfhost.jsonc --command "SELECT state FROM system_bootstrap WHERE id=1; SELECT COUNT(*) AS user_count FROM app_users;"`. Stop if bootstrap is already claimed.
+3. Run `scripts/bootstrap-production.ps1 -BaseUrl https://YOUR_APP_DOMAIN`. The script requires an explicit URL and will not send the setup secret without one.
+4. Enter the first administrator's email, display name and a unique password when prompted. The script sends a single HTTPS request to your app; it does not expose the password in the URL or seed SQL.
+5. Sign in, then remove `BOOTSTRAP_SECRET` using `wrangler secret delete BOOTSTRAP_SECRET --config wrangler.selfhost.jsonc` and delete `.secrets/production-bootstrap`.
+6. Create staff and client accounts from the app using invitations. Create clients, products, agreements and projects through the admin workspace.
 
-Bootstrap is one-time per database. If it reports that setup is already claimed, use account recovery or an existing administrator; do not reset the D1 bootstrap row. Read [First user setup](FIRST_USER.md) before creating a production account.
+Bootstrap is one-time per database. If it reports that setup is already claimed, use account recovery or an existing administrator; do not reset the D1 bootstrap row. [First user setup](FIRST_USER.md) explains the mechanism, but its production commands target Zellink's deployment; use this guide's `wrangler.selfhost.jsonc` commands and your own `-BaseUrl` for a separate studio.
+
+For password hashing, sessions, MFA, and role checks, see [Authentication and access](AUTHENTICATION.md).
 
 ## Ongoing maintenance
 

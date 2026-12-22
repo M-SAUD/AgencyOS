@@ -6,9 +6,10 @@ import "../color.css";
 import "./app.css";
 import "./studio.css";
 import App from "./App";
+import { StudioBrandProvider } from "./lib/studio-brand";
 
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <BrowserRouter><App /></BrowserRouter>
+    <StudioBrandProvider><BrowserRouter><App /></BrowserRouter></StudioBrandProvider>
   </React.StrictMode>,
 );

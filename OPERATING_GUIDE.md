@@ -6,7 +6,7 @@ For step-by-step navigation and daily work, see the [user guide](docs/USER_GUIDE
 
 Run `npm run build`, `npm run db:migrate:local`, `npm run db:seed:local` on a fresh local database, then `npm run dev`. Open http://127.0.0.1:5173. Use the six **Local preview** role buttons; fictional accounts have no shared password. Existing local demo data is preserved during migrations.
 
-Local file uploads are enabled after migrations are current. Files are accepted without malware scanning, so use only files you trust. Extension, declared MIME type, file signature, size and per-record count are validated. Email and Slack deliveries are previewed locally; they do not contact recipients. Admins can select **Automation â†’ Run pending automation** because local cron does not run automatically. Development email previews are at `/api/development/mail`; use that endpoint only on the loopback development server.
+Local file uploads are enabled after migrations are current. Files are accepted without malware scanning, so use only files you trust. Extension, declared MIME type, file signature, size and per-record count are validated. Email and Slack deliveries are previewed locally; they do not contact recipients. Admins can select **Automation → Run pending automation** because local cron does not run automatically. Development email previews are at `/api/development/mail`; use that endpoint only on the loopback development server.
 
 ## Real production access
 

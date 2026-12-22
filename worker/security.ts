@@ -90,16 +90,19 @@ export function readCookie(request: Request, name: string): string | undefined {
   return undefined;
 }
 
-export function sessionCookieName(appMode: string): string {
-  return appMode === "development" ? "zellink_session" : "__Host-zellink_session";
+export function sessionCookieName(appMode: string, cookieStem?: string): string {
+  const stem = cookieStem?.trim() || "studio_session";
+  if (!/^[A-Za-z0-9_-]{1,48}$/u.test(stem) || stem.startsWith("__Host-"))
+    throw new Error("invalid_session_cookie_stem");
+  return appMode === "development" ? stem : `__Host-${stem}`;
 }
 
-export function sessionCookie(token: string, appMode: string): string {
+export function sessionCookie(token: string, appMode: string, cookieStem?: string): string {
   const secure = appMode === "development" ? "" : "; Secure";
-  return `${sessionCookieName(appMode)}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_TTL_SECONDS}${secure}`;
+  return `${sessionCookieName(appMode, cookieStem)}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_TTL_SECONDS}${secure}`;
 }
 
-export function clearSessionCookie(appMode: string): string {
+export function clearSessionCookie(appMode: string, cookieStem?: string): string {
   const secure = appMode === "development" ? "" : "; Secure";
-  return `${sessionCookieName(appMode)}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`;
+  return `${sessionCookieName(appMode, cookieStem)}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`;
 }

@@ -1,5 +1,6 @@
 import { allowAuthAttempt } from "./auth-attempts";
 import { verifyTurnstile } from "./turnstile";
+import { effectiveStudioSettings, studioIdentity } from "./studio-identity";
 import { accountMailEncryptionConfigured, openAccountMail, sealAccountMail } from "./account-mail";
 import { runAutomationJob, type AutomationSource } from "./automation-jobs";
 import { servicesByPool } from "./pool-services";
@@ -14,13 +15,13 @@ import { z } from "zod";
 import { canAccessOrganization, organizationRole } from "./authorization";
 import { hashPassword, newId, normalizeEmail, randomToken, sha256 } from "./security";
 import { configuredMaxUpload, maxFilesPerRecord, validateFileSignature, validateUploadedFile } from "./files";
+import { queueWorkflowNotification } from "./workflow-notifications";
 import {
   appUrl,
   audit,
   enqueue,
   generateInvoices,
   refreshPool,
-  today,
   invoicePdf,
 } from "./commerce";
 import type { AppEnv, Bindings } from "./types";
@@ -97,31 +98,56 @@ router.patch("/api/orgs/:org/members/:user/permissions", async (c) => {
     .safeParse(await c.req.json());
   if (!p.success) return c.json({ error: "invalid_permissions" }, 400);
   const row = await c.env.DB.prepare(
-    "SELECT client_role FROM memberships WHERE organization_id=? AND user_id=?",
+    `SELECT client_role,can_submit,can_approve,can_manage_members,can_manage_billing
+      FROM memberships WHERE organization_id=? AND user_id=?`,
   )
     .bind(org, c.req.param("user"))
-    .first<{ client_role: string }>();
+    .first<{
+      client_role: string;
+      can_submit: number;
+      can_approve: number;
+      can_manage_members: number;
+      can_manage_billing: number;
+    }>();
   if (!row || row.client_role === "owner")
     return c.json({ error: "owner_permissions_cannot_be_reduced" }, 409);
   const d = p.data;
-  await c.env.DB.prepare(
-    "UPDATE memberships SET can_submit=?,can_approve=?,can_manage_members=?,can_manage_billing=? WHERE organization_id=? AND user_id=?",
-  )
-    .bind(
+  const userId = c.req.param("user");
+  const changed = row.can_submit !== Number(d.canSubmit) ||
+    row.can_approve !== Number(d.canApprove) ||
+    row.can_manage_members !== Number(d.canManageMembers) ||
+    row.can_manage_billing !== Number(d.canManageBilling);
+  const statements = [c.env.DB.prepare(
+    `UPDATE memberships SET can_submit=?,can_approve=?,can_manage_members=?,can_manage_billing=?
+      WHERE organization_id=? AND user_id=? AND can_submit=? AND can_approve=?
+        AND can_manage_members=? AND can_manage_billing=?`,
+  ).bind(
       Number(d.canSubmit),
       Number(d.canApprove),
       Number(d.canManageMembers),
       Number(d.canManageBilling),
       org,
-      c.req.param("user"),
-    )
-    .run();
+      userId,
+      row.can_submit,
+      row.can_approve,
+      row.can_manage_members,
+      row.can_manage_billing,
+    )];
+  if (changed) statements.push(...queueWorkflowNotification(c.env.DB, {
+    type: "permission_changed",
+    organizationId: org,
+    memberUserId: userId,
+    eventId: newId(),
+  }));
+  const [permissionUpdate] = await c.env.DB.batch(statements);
+  if (permissionUpdate?.meta.changes !== 1)
+    return c.json({ error: "permissions_changed_retry" }, 409);
   await audit(
     c.env,
     a.id,
     org,
     "member_permissions_changed",
-    c.req.param("user"),
+    userId,
     "Permissions updated by organization owner or admin",
     d,
   );
@@ -235,7 +261,7 @@ router.get("/api/avatars/:user", async (c) => {
     },
   });
 });
-const companySchema = z.object({
+const companySchema = (defaultTimezone: string) => z.object({
   name: z.string().trim().max(120).default(""),
   legalName: z.string().trim().max(200).default(""),
   address: z.string().max(1000).default(""),
@@ -256,7 +282,7 @@ const companySchema = z.object({
         return false;
       }
     })
-    .default("Asia/Colombo"),
+    .default(defaultTimezone),
   weekdays: z
     .array(z.number().int().min(0).max(6))
     .min(1)
@@ -276,10 +302,10 @@ router.get("/api/settings/:scope", async (c) => {
   if (scope !== "studio" && !(await canAccessOrganization(c.env, a, scope)))
     return c.json({ error: "not_found" }, 404);
   const row = await c.env.DB.prepare(
-    "SELECT details_json,version FROM company_settings WHERE scope_id=?",
+    "SELECT details_json,version,updated_by FROM company_settings WHERE scope_id=?",
   )
     .bind(scope)
-    .first<{ details_json: string; version: number }>();
+    .first<{ details_json: string; version: number; updated_by: string | null }>();
   const org =
     scope === "studio"
       ? null
@@ -289,11 +315,11 @@ router.get("/api/settings/:scope", async (c) => {
           .bind(scope)
           .first<{ name: string; website_url: string; timezone: string }>();
   let details = row
-    ? JSON.parse(row.details_json)
+    ? scope === "studio" ? effectiveStudioSettings(c.env, row) : JSON.parse(row.details_json)
     : {
         name: org?.name ?? "",
         website: org?.website_url ?? "",
-        timezone: org?.timezone ?? "Asia/Colombo",
+        timezone: org?.timezone || (await studioCalendar(c.env)).timezone,
       };
   const owner =
       scope === "studio" ||
@@ -351,7 +377,7 @@ router.put("/api/settings/:scope", async (c) => {
     return c.json({ error: "forbidden" }, 403);
   const p = z
     .object({
-      details: companySchema,
+      details: companySchema((await studioCalendar(c.env)).timezone),
       expectedVersion: z.number().int().min(0),
     })
     .safeParse(await c.req.json());
@@ -701,8 +727,8 @@ export async function issueAccountToken(
     to: user.email,
     subject:
       purpose === "invite"
-        ? "Welcome to Zellink Studio"
-        : "Reset your Zellink password",
+        ? `Welcome to ${studioIdentity(env).name}`
+        : `Reset your ${studioIdentity(env).shortName} password`,
     text: `Choose your password: ${appUrl(env)}/accept-invitation?token=${token}`,
   };
   const eventKey = "account:" + id;
@@ -764,7 +790,7 @@ async function processStudioBusiness(env: Bindings) {
   const pending = await env.DB.prepare(
     "SELECT ch.*,a.organization_id,a.kind FROM change_orders ch JOIN agreements a ON a.id=ch.agreement_id WHERE ch.state='accepted' AND json_extract(ch.terms_json,'$.effectiveOn')<=? AND json_extract(ch.terms_json,'$.applied') IS NULL",
   )
-    .bind(today())
+    .bind(nowDay)
     .all<{
       id: string;
       agreement_id: string;
@@ -799,12 +825,12 @@ async function processStudioBusiness(env: Bindings) {
   await env.DB.prepare(
     "UPDATE agreements SET state='active',pause_billing=NULL,resume_on=NULL,version=version+1 WHERE state='paused' AND resume_on<=?",
   )
-    .bind(today())
+    .bind(nowDay)
     .run();
   await env.DB.prepare(
     "UPDATE agreements SET state='ended',version=version+1 WHERE state='active' AND ends_on<=? AND renewal='end'",
   )
-    .bind(today())
+    .bind(nowDay)
     .run();
   await env.DB.prepare(
     "UPDATE agreements SET state='ended',version=version+1 WHERE kind='addon' AND state NOT IN ('ended','cancelled') AND EXISTS(SELECT 1 FROM agreements parent WHERE parent.id=agreements.parent_id AND parent.state IN ('ended','cancelled'))",
@@ -931,7 +957,7 @@ async function processStudioBusiness(env: Bindings) {
         `renewal:${r.id}:${r.ends_on}`,
         {
           to: company.billingEmail,
-          subject: "Zellink agreement renewal",
+          subject: `${studioIdentity(env).shortName} agreement renewal`,
           text: `${r.name} will ${r.renewal === "auto" ? "renew on the accepted terms" : "end"} on ${r.ends_on}. Review: ${appUrl(env)}/app/clients/${r.organization_id}/agreements`,
         },
       );
@@ -952,7 +978,7 @@ async function processStudioBusiness(env: Bindings) {
   ];
   for (const i of reminders.results) {
     const offset = Math.round(
-        (Date.parse(today()) - Date.parse(i.due_on)) / 86400000,
+        (Date.parse(nowDay) - Date.parse(i.due_on)) / 86400000,
       ),
       company = JSON.parse(i.details_json);
     if (days.includes(offset) && company.billingEmail)
@@ -963,7 +989,7 @@ async function processStudioBusiness(env: Bindings) {
         `reminder:${i.id}:${offset}`,
         {
           to: company.billingEmail,
-          subject: "Zellink invoice reminder",
+          subject: `${studioIdentity(env).shortName} invoice reminder`,
           text: `Review your invoice: ${appUrl(env)}/app/clients/${i.organization_id}/invoices/${i.id}`,
         },
       );
@@ -1000,7 +1026,7 @@ async function processStudioBusiness(env: Bindings) {
       `client-action-reminder:${recipient.organization_id}:${recipient.user_id}:${reminderDay}`,
       {
         to: recipient.email,
-        subject: "Reminder: your Zellink workspace needs your attention",
+        subject: `Reminder: your ${studioIdentity(env).shortName} workspace needs your attention`,
         text: `One or more setup steps or requests have been waiting for your input for at least three days. Review your next steps in the client workspace: ${appUrl(env)}/app/clients/${recipient.organization_id}/overview`,
         organizationId: recipient.organization_id,
         userId: recipient.user_id,
@@ -1011,13 +1037,14 @@ async function processStudioBusiness(env: Bindings) {
 }
 
 async function queueClientReportsAndAnniversaries(env: Bindings, now: Date): Promise<void> {
+  const studioTimezone = (await studioCalendar(env)).timezone;
   const organizations = await env.DB.prepare(`SELECT o.id,o.name,o.created_at,o.timezone,s.details_json
     FROM organizations o LEFT JOIN company_settings s ON s.scope_id=o.id WHERE o.status<>'closed'`).all<{
       id: string; name: string; created_at: string; timezone: string | null; details_json: string | null;
     }>();
 
   for (const organization of organizations.results) {
-    const timezone = organization.timezone || "Asia/Colombo";
+    const timezone = organization.timezone || studioTimezone;
     const details = parseCompanyDetails(organization.details_json);
     const recipient = typeof details.clientReportEmail === "string" ? details.clientReportEmail.trim() : "";
     if (!recipient) continue;
@@ -1052,7 +1079,7 @@ async function queueClientReportsAndAnniversaries(env: Bindings, now: Date): Pro
         .format(new Date(`${previousMonth}-01T00:00:00Z`));
       await enqueue(env, organization.id, "email", reportEvent, {
         to: recipient,
-        subject: `Your Zellink monthly report · ${monthLabel}`,
+        subject: `Your ${studioIdentity(env).shortName} monthly report · ${monthLabel}`,
         text: `Hello ${organizationName},\n\nHere is your ${monthLabel} studio report:\n\nRequests created: ${created?.count ?? 0}\nRequests completed: ${completed?.count ?? 0}\nCurrently pending: ${pending?.count ?? 0}\n\nOpen your workspace: ${appUrl(env)}/app/clients/${organization.id}/overview`,
       });
     }
@@ -1063,8 +1090,8 @@ async function queueClientReportsAndAnniversaries(env: Bindings, now: Date): Pro
       const years = year - createdYear;
       await enqueue(env, organization.id, "email", `client-anniversary:${organization.id}:${year}`, {
         to: recipient,
-        subject: `Happy ${years}-year Zellink anniversary, ${organizationName}!`,
-        text: `Hello ${organizationName},\n\nToday marks ${years} year${years === 1 ? "" : "s"} since your Zellink workspace was created. Thank you for working with our studio.\n\nOpen your workspace: ${appUrl(env)}/app/clients/${organization.id}/overview`,
+        subject: `Happy ${years}-year ${studioIdentity(env).shortName} anniversary, ${organizationName}!`,
+        text: `Hello ${organizationName},\n\nToday marks ${years} year${years === 1 ? "" : "s"} since your ${studioIdentity(env).shortName} workspace was created. Thank you for working with our studio.\n\nOpen your workspace: ${appUrl(env)}/app/clients/${organization.id}/overview`,
       });
     }
   }
@@ -1156,6 +1183,94 @@ async function deliverStudioOutbox(env: Bindings) {
       const p = r.event_key.startsWith("account:")
         ? await openAccountMail(env, r.event_key, claim.payload_json)
         : JSON.parse(claim.payload_json);
+      if (r.event_key.startsWith("workflow:")) {
+        const isBillingEvent = ["invoice_issued", "payment_recorded"].includes(p.workflowEvent);
+        const eligible = isBillingEvent
+          ? await env.DB.prepare(`SELECT 1 FROM invoices i
+              JOIN company_settings s ON s.scope_id=i.organization_id
+              WHERE i.organization_id=? AND i.id=? AND i.state='issued'
+                AND json_extract(s.details_json,'$.billingEmail')=?
+                AND EXISTS (SELECT 1 FROM memberships m JOIN app_users u ON u.id=m.user_id AND u.disabled_at IS NULL
+                  WHERE m.organization_id=i.organization_id AND (m.client_role='owner' OR m.can_manage_billing=1))
+                ${p.workflowEvent === "payment_recorded" ? "AND EXISTS (SELECT 1 FROM invoice_payments p WHERE p.id=? AND p.invoice_id=i.id)" : ""}`)
+              .bind(p.organizationId, p.invoiceId, p.to,
+                ...(p.workflowEvent === "payment_recorded" ? [p.paymentId] : []))
+              .first()
+          : await env.DB.prepare(`WITH context(event_type,organization_id,request_id,task_id,assignment_id,user_id,
+              expected_status,expected_version,event_id,decision) AS (
+                SELECT ?,?,?,?,?,?,?,?,?,?
+              )
+              SELECT 1 FROM context c JOIN app_users u ON u.id=c.user_id AND u.disabled_at IS NULL
+              LEFT JOIN requests r ON r.organization_id=c.organization_id AND r.id=c.request_id AND r.deleted_at IS NULL
+                AND (c.expected_status IS NULL OR r.status=c.expected_status)
+                AND (c.expected_version IS NULL OR r.version=c.expected_version)
+              WHERE
+                (c.event_type='permission_changed' AND (
+                  EXISTS (SELECT 1 FROM memberships m WHERE m.organization_id=c.organization_id
+                    AND m.user_id=c.user_id AND m.client_role='owner')
+                  OR EXISTS (SELECT 1 FROM app_users admin WHERE admin.id=c.user_id
+                    AND admin.global_role IN ('admin','super_admin') AND admin.disabled_at IS NULL)))
+                OR (c.event_type='request_submitted' AND EXISTS (SELECT 1 FROM pm_assignments p
+                  WHERE p.organization_id=c.organization_id AND p.pm_user_id=c.user_id
+                    AND p.assignment_role='primary' AND p.ends_at IS NULL))
+                OR (c.event_type='client_info_requested' AND EXISTS (SELECT 1 FROM memberships m
+                  WHERE m.organization_id=c.organization_id AND m.user_id=c.user_id
+                    AND (m.client_role='owner' OR m.can_submit=1)))
+                OR (c.event_type IN ('brief_ready','deliverable_shared') AND EXISTS (SELECT 1 FROM memberships m
+                  WHERE m.organization_id=c.organization_id AND m.user_id=c.user_id
+                    AND (m.client_role='owner' OR m.can_approve=1)))
+                OR (c.event_type='client_decision' AND EXISTS (SELECT 1 FROM approvals a
+                  WHERE a.id=c.event_id AND a.organization_id=c.organization_id AND a.request_id=c.request_id
+                    AND a.state=c.decision) AND (
+                  EXISTS (SELECT 1 FROM pm_assignments p WHERE p.organization_id=c.organization_id
+                    AND p.pm_user_id=c.user_id AND p.ends_at IS NULL)
+                  OR EXISTS (SELECT 1 FROM task_assignments a JOIN specialist_tasks t
+                    ON t.organization_id=a.organization_id AND t.id=a.task_id
+                    WHERE a.organization_id=c.organization_id AND t.request_id=c.request_id
+                      AND a.specialist_user_id=c.user_id AND a.ended_at IS NULL)))
+                OR (c.event_type='task_assigned' AND EXISTS (SELECT 1 FROM task_assignments a
+                  JOIN specialist_tasks t ON t.organization_id=a.organization_id AND t.id=a.task_id
+                  WHERE a.organization_id=c.organization_id AND a.id=c.assignment_id
+                    AND a.task_id=c.task_id AND t.request_id=c.request_id
+                    AND a.specialist_user_id=c.user_id AND a.ended_at IS NULL))
+                OR (c.event_type='task_returned' AND EXISTS (SELECT 1 FROM task_assignments a
+                  JOIN specialist_tasks t ON t.organization_id=a.organization_id AND t.id=a.task_id
+                  WHERE a.organization_id=c.organization_id AND t.request_id=c.request_id
+                    AND t.status='in_progress' AND a.specialist_user_id=c.user_id AND a.ended_at IS NULL))
+                OR (c.event_type='task_blocked' AND EXISTS (SELECT 1 FROM pm_assignments p
+                  JOIN specialist_tasks t ON t.organization_id=p.organization_id AND t.request_id=c.request_id
+                  WHERE p.organization_id=c.organization_id AND p.pm_user_id=c.user_id
+                    AND p.assignment_role='primary' AND p.ends_at IS NULL
+                    AND t.id=c.task_id AND t.status='blocked' AND t.mutation_id=c.event_id))
+                OR (c.event_type='request_delivered' AND EXISTS (SELECT 1 FROM memberships m
+                  WHERE m.organization_id=c.organization_id AND m.user_id=c.user_id))`)
+              .bind(
+                p.workflowEvent,
+                p.organizationId,
+                p.requestId,
+                p.taskId ?? null,
+                p.taskAssignmentId ?? null,
+                p.userId,
+                p.expectedStatus ?? null,
+                p.expectedVersion ?? null,
+                p.eventId,
+                p.decision ?? null,
+              )
+              .first();
+        const expectedPath = isBillingEvent
+          ? `/app/clients/${p.organizationId}/invoices/${p.invoiceId}`
+          : p.workflowEvent === "permission_changed"
+            ? `/app/clients/${p.organizationId}/overview`
+            : `/app/clients/${p.organizationId}/requests/${p.requestId}`;
+        if (!eligible || p.path !== expectedPath) {
+          await env.DB.prepare(`UPDATE notification_outbox SET state='skipped',payload_json='{}',
+            last_error='recipient_no_longer_authorized',lease_until=NULL WHERE id=? AND lease_until=?`)
+            .bind(r.id, lease)
+            .run();
+          continue;
+        }
+        p.text = `${p.text}\n\n${appUrl(env)}${expectedPath}`;
+      }
       let messageId = "local-preview";
       if (env.APP_MODE !== "development") {
         if (r.delivery_kind === "email") {

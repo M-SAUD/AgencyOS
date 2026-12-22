@@ -12,7 +12,8 @@ export type StudioAnalyticsProperties = {
   outcome?: "approved" | "changes_requested";
 };
 
-const CONSENT_PREFIX = "zellink-analytics-consent:";
+const CONSENT_PREFIX = "studio-analytics-consent:";
+const LEGACY_CONSENT_PREFIX = "zellink-analytics-consent:";
 let initialized = false;
 let pending: Promise<typeof import("posthog-js").default> | null = null;
 
@@ -20,7 +21,9 @@ export const posthogConfigured = Boolean(import.meta.env.VITE_POSTHOG_KEY);
 
 export function analyticsConsent(userId: string): boolean {
   try {
-    return localStorage.getItem(CONSENT_PREFIX + userId) === "enabled";
+    const consent = localStorage.getItem(CONSENT_PREFIX + userId) ??
+      localStorage.getItem(LEGACY_CONSENT_PREFIX + userId);
+    return consent === "enabled";
   } catch {
     return false;
   }

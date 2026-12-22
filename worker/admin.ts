@@ -66,6 +66,52 @@ const teamRosterSchema = z.object({
 const teamUpdateSchema = teamRosterSchema.extend({ expectedVersion: z.number().int().positive() });
 const teamArchiveSchema = z.object({ expectedVersion: z.number().int().positive(), reason: z.string().trim().min(3).max(500) });
 
+// Completion is always derived from the records, not from the saved wizard position.
+router.get("/api/admin/studio-setup", async (c) => {
+  const actor = c.get("actor");
+  if (!actor) return c.json({ error: "unauthorized" }, 401);
+  if (!isAdmin(actor)) return c.json({ error: "forbidden" }, 403);
+  const [settings, team, services, client, progress] = await Promise.all([
+    c.env.DB.prepare("SELECT details_json, updated_by FROM company_settings WHERE scope_id='studio'").first<{ details_json: string; updated_by: string | null }>(),
+    c.env.DB.prepare(`SELECT 1 FROM studio_teams t JOIN app_users pm ON pm.id=t.pm_user_id AND pm.disabled_at IS NULL AND pm.global_role='pm'
+      WHERE t.archived_at IS NULL AND EXISTS (SELECT 1 FROM studio_team_members m JOIN app_users u ON u.id=m.specialist_user_id
+        WHERE m.team_id=t.id AND u.disabled_at IS NULL AND u.global_role='specialist') LIMIT 1`).first(),
+    c.env.DB.prepare(`SELECT 1 FROM products p JOIN product_versions v ON v.product_id=p.id
+      WHERE p.archived=0 AND v.number=(SELECT MAX(v2.number) FROM product_versions v2 WHERE v2.product_id=p.id)
+        AND json_type(CASE WHEN json_valid(v.terms_json) THEN v.terms_json ELSE '{}' END,'$.services')='array'
+        AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(v.terms_json) THEN v.terms_json ELSE '{}' END,'$.services') service
+          WHERE service.type='text' AND length(trim(service.value, char(9)||char(10)||char(11)||char(12)||char(13)||' '))>0) LIMIT 1`).first(),
+    c.env.DB.prepare(`SELECT 1 FROM organizations o WHERE o.status <> 'closed'
+      AND EXISTS (SELECT 1 FROM memberships m JOIN app_users u ON u.id=m.user_id AND u.disabled_at IS NULL
+        WHERE m.organization_id=o.id AND m.client_role='owner' AND u.global_role='client')
+      AND EXISTS (SELECT 1 FROM pm_assignments a JOIN app_users pm ON pm.id=a.pm_user_id AND pm.disabled_at IS NULL AND pm.global_role='pm'
+        WHERE a.organization_id=o.id AND a.assignment_role='primary' AND a.ends_at IS NULL)
+      LIMIT 1`).first(),
+    c.env.DB.prepare("SELECT step, skipped FROM studio_setup_progress WHERE user_id=?").bind(actor.id).first<{ step: number; skipped: number }>(),
+  ]);
+  let details: Record<string, unknown> = {};
+  try { details = JSON.parse(settings?.details_json ?? "{}"); } catch { /* malformed settings are incomplete */ }
+  const name = typeof details.name === "string" && details.name.trim().length > 0;
+  const hasIdentityDetails = ["email", "website", "legalName", "address", "phone"].some((key) => typeof details[key] === "string" && (details[key] as string).trim().length > 0);
+  return c.json({ setup: {
+    completed: [Boolean(name && (settings?.updated_by || hasIdentityDetails)), Boolean(team), Boolean(services), Boolean(client)],
+    step: progress?.step ?? 0,
+    skipped: progress?.skipped === 1,
+  } });
+});
+
+router.put("/api/admin/studio-setup", async (c) => {
+  const actor = c.get("actor");
+  if (!actor) return c.json({ error: "unauthorized" }, 401);
+  if (!isAdmin(actor)) return c.json({ error: "forbidden" }, 403);
+  const input = z.object({ step: z.number().int().min(0).max(3), skipped: z.boolean() }).safeParse(await c.req.json().catch(() => undefined));
+  if (!input.success) return c.json({ error: "invalid_setup_progress" }, 400);
+  await c.env.DB.prepare(`INSERT INTO studio_setup_progress (user_id, step, skipped) VALUES (?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET step=excluded.step, skipped=excluded.skipped, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')`)
+    .bind(actor.id, input.data.step, input.data.skipped ? 1 : 0).run();
+  return c.json({ ok: true });
+});
+
 router.get("/api/admin/users", async (c) => {
   const actor = c.get("actor");
   if (!actor) return c.json({ error: "unauthorized" }, 401);

@@ -92,7 +92,7 @@ export function ClientOnboardingChecklist({
                 {item.builtin && !done && !waitingReview && (canContinueSetup
                   ? <Button variant="ghost" size="sm" onClick={onContinueSetup}>Continue setup<ArrowRight size={14} /></Button>
                   : <small className="checklist-item-owner-note">Ask your company owner to finish setup</small>)}
-                {!item.builtin && item.completion_owner === "client" && <Button variant={done ? "ghost" : "outline"} size="sm" onClick={() => onToggle(item, !done)}>{done ? "Undo" : "Mark done"}</Button>}
+                {!item.builtin && item.completion_owner === "client" && <Button variant={done ? "ghost" : "outline"} size="sm" aria-label={`${done ? "Reopen" : "Complete"} ${item.title}`} onClick={() => onToggle(item, !done)}>{done ? "Undo" : "Mark done"}</Button>}
               </div>
             );
           })}

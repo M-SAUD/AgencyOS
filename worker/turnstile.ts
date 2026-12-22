@@ -22,6 +22,7 @@ export async function verifyTurnstile(
   token: unknown,
   expectedAction: string,
   fetcher: typeof fetch = fetch,
+  expectedHostname?: string,
 ): Promise<TurnstileVerification> {
   if (settings.APP_MODE === "test" || settings.TURNSTILE_ENABLED !== "true") return "disabled";
   if (!settings.TURNSTILE_SECRET) return "unavailable";
@@ -41,7 +42,7 @@ export async function verifyTurnstile(
     return "unavailable";
   }
 
-  const requestHostname = new URL(request.url).hostname.toLowerCase();
+  const requestHostname = (expectedHostname ?? new URL(request.url).hostname).toLowerCase();
   if (!hostnames.has(requestHostname)) return "invalid";
 
   const body = new URLSearchParams({ secret: settings.TURNSTILE_SECRET, response: token });

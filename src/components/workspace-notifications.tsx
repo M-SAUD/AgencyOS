@@ -5,6 +5,7 @@ import { studioApi } from "@/lib/studio-api";
 import { Button } from "./ui/button";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogTitle,
@@ -15,6 +16,7 @@ type Notice = {
   id: string;
   organization_id: string | null;
   request_id: string | null;
+  event_key: string;
   title: string;
   body: string;
   read_at: string | null;
@@ -109,7 +111,7 @@ export function WorkspaceNotifications() {
     try {
       await studioApi("/api/push/test", "POST");
       setPushStatus(
-        "Your browser’s push service accepted the test. Check this device for a Zellink Studio notification.",
+        "Your browser’s push service accepted the test. Check this device for a workspace notification.",
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
@@ -165,7 +167,7 @@ export function WorkspaceNotifications() {
     void refresh();
     const timer = window.setInterval(() => void refresh(), 20_000);
     const onPush = (event: MessageEvent) => {
-      if (event.data?.type === "zellink-workspace-update") void refresh();
+      if (event.data?.type === "studio-workspace-update" || event.data?.type === "zellink-workspace-update") void refresh();
     };
     const onReturnToWorkspace = () => {
       void refresh();
@@ -284,6 +286,31 @@ export function WorkspaceNotifications() {
                   Open request
                 </Link>
               )}
+              {item.organization_id &&
+                item.event_key.startsWith("billing:") &&
+                Boolean(item.event_key.split(":")[1]) &&
+                ["invoice_issued", "payment_recorded"].includes(
+                  item.event_key.split(":")[2],
+                ) && (
+                  <DialogClose asChild>
+                    <Link
+                      to={`/app/clients/${encodeURIComponent(item.organization_id)}/invoices/${encodeURIComponent(item.event_key.split(":")[1])}`}
+                    >
+                      Open invoice
+                    </Link>
+                  </DialogClose>
+                )}
+              {item.organization_id &&
+                item.event_key.startsWith("permission:") && (
+                  <DialogClose asChild>
+                    <Link
+                      onClick={() => void markRead(item.id)}
+                      to={`/app/clients/${encodeURIComponent(item.organization_id)}/overview`}
+                    >
+                      Open workspace
+                    </Link>
+                  </DialogClose>
+                )}
               {!item.read_at && (
                 <Button
                   variant="ghost"

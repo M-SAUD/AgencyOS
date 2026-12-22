@@ -145,8 +145,12 @@ export async function readChecklist(env: AppEnv["Bindings"], organizationId: str
     env.DB.prepare("SELECT status FROM onboarding_records WHERE organization_id=?").bind(organizationId).first<{ status: string }>(),
     env.DB.prepare(`SELECT i.id,i.title,i.description,i.completion_owner,i.studio_completed_at,i.created_at,
       EXISTS(SELECT 1 FROM client_checklist_completions c WHERE c.item_id=i.id AND c.user_id=?) AS completed_by_me,
-      (SELECT COUNT(*) FROM client_checklist_completions c WHERE c.item_id=i.id) AS client_completed_count,
-      (SELECT COUNT(*) FROM memberships m WHERE m.organization_id=i.organization_id AND m.client_role IN ('owner','member')) AS total_client_members
+      (SELECT COUNT(*) FROM client_checklist_completions c
+        JOIN memberships m ON m.user_id=c.user_id AND m.organization_id=i.organization_id AND m.client_role IN ('owner','member')
+        JOIN app_users u ON u.id=m.user_id AND u.disabled_at IS NULL
+        WHERE c.item_id=i.id) AS client_completed_count,
+      (SELECT COUNT(*) FROM memberships m JOIN app_users u ON u.id=m.user_id AND u.disabled_at IS NULL
+        WHERE m.organization_id=i.organization_id AND m.client_role IN ('owner','member')) AS total_client_members
       FROM client_checklist_items i WHERE i.organization_id=? AND i.archived_at IS NULL ORDER BY i.position,i.created_at`)
       .bind(actor.id, organizationId).all<ClientChecklistItem>(),
   ]);
