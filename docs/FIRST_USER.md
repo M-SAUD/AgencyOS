@@ -70,6 +70,12 @@ npx wrangler secret put BOOTSTRAP_SECRET --config wrangler.core.jsonc
 
 Do not replace an existing secret unless intentionally rotating it; keep the private file in sync. Do not put the value in command arguments, shell history, chat, screenshots or Git. In the dashboard the setting is **Workers & Pages → zellink-studio → Settings → Variables and Secrets**; choose Secret, not plain text.
 
+Set a separate `PASSWORD_PEPPER` Worker secret before deploying the password fix. Generate a random value of at least 32 bytes and keep it in a password manager. Do not reuse `BOOTSTRAP_SECRET`. Keep this secret configured after bootstrap because password sign-in and changes require it:
+
+```powershell
+npx wrangler secret put PASSWORD_PEPPER --config wrangler.core.jsonc
+```
+
 ### Create the account interactively
 
 ```powershell
@@ -100,6 +106,7 @@ Deleting the setup secret does not remove the new account. Create the next staff
 | `403 setup_unavailable` | File and deployed secret do not match; verify account/domain before intentionally rotating |
 | `409 bootstrap_already_completed` | Setup already claimed; use normal login/recovery |
 | `400 invalid_bootstrap_details` | Check email, display name and password length |
+| `503 password_hashing_unavailable` | Set a `PASSWORD_PEPPER` Worker secret with at least 32 random bytes, then deploy again |
 | `500 internal_server_error` | Use response `requestId` to inspect private Worker logs; confirm migrations. Rotating the secret does not repair a schema error |
 | Demo roles absent in production | Expected; production uses real email/password accounts |
 | Invitation/reset not received | Check Email Service domain/binding/sender, outbox history, destination eligibility and expiry |

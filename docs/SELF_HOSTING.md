@@ -17,7 +17,7 @@ npm ci
 Copy-Item .dev.vars.example .dev.vars
 ```
 
-Edit `.dev.vars` and set a unique local `BOOTSTRAP_SECRET`. The example keeps Turnstile off because its sample secret is not valid; turn it on only after adding your real widget secret and registering `localhost` and `127.0.0.1` in that widget. Keep `.dev.vars` out of Git. Then run:
+Edit `.dev.vars` and set separate random values for `BOOTSTRAP_SECRET` and `PASSWORD_PEPPER`. The example keeps Turnstile off because its sample secret is not valid; turn it on only after adding your real widget secret and registering `localhost` and `127.0.0.1` in that widget. Keep `.dev.vars` out of Git. Then run:
 
 ```powershell
 npm run db:migrate:local
@@ -70,6 +70,7 @@ Use Wrangler's secret prompt for private values; do not put them in command argu
 
 ```powershell
 wrangler secret put BOOTSTRAP_SECRET --config wrangler.selfhost.jsonc
+wrangler secret put PASSWORD_PEPPER --config wrangler.selfhost.jsonc
 ```
 
 Use a unique random value from a password manager. Keep the same value in the ignored `.secrets/production-bootstrap` file for the one-time first-admin script. Add other secrets only when enabling their service:
@@ -77,6 +78,7 @@ Use a unique random value from a password manager. Keep the same value in the ig
 | Secret or setting | Needed for |
 | --- | --- |
 | `BOOTSTRAP_SECRET` | Creates the first super-admin; delete it after setup |
+| `PASSWORD_PEPPER` | Required for password creation and sign-in; keep it stable and separate from the bootstrap secret |
 | `TURNSTILE_SECRET` | Required only when Turnstile is enabled |
 | `ACCOUNT_MAIL_ENCRYPTION_KEY` | Queued invitation and password-reset email content |
 | `MFA_ENCRYPTION_KEY` | Staff authenticator setup when using MFA |

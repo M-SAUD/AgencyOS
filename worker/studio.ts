@@ -654,7 +654,7 @@ router.post("/api/auth/accept-token", async (c) => {
     .bind(await sha256(p.data.token), new Date().toISOString())
     .first<{ id: string; user_id: string }>();
   if (!token) return c.json({ error: "token_expired_or_used" }, 409);
-  const credential = await hashPassword(p.data.password);
+  const credential = await hashPassword(p.data.password, c.env.PASSWORD_PEPPER ?? "");
   const used = new Date().toISOString();
   const redemption = newId();
   const claim = await c.env.DB.batch([

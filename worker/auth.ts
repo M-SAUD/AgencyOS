@@ -135,8 +135,8 @@ authRouter.post("/login", async (c) => {
 
   // Run the same work for an unknown email to avoid making account discovery cheap.
   const matches = row
-    ? await verifyPassword(parsed.data.password, row.password_salt, row.password_hash, row.iterations)
-    : await verifyPassword(parsed.data.password, "00000000000000000000000000000000", "0000000000000000000000000000000000000000000000000000000000000000", PASSWORD_ITERATIONS);
+    ? await verifyPassword(parsed.data.password, row.password_salt, row.password_hash, row.iterations, c.env.PASSWORD_PEPPER)
+    : await verifyPassword(parsed.data.password, "00000000000000000000000000000000", "pbkdf2-p1$0000000000000000000000000000000000000000000000000000000000000000", PASSWORD_ITERATIONS, c.env.PASSWORD_PEPPER);
   if (!row || !matches || row.disabled_at) {
     await recordLoginFailure(c.env.DB, bucketHashes);
     return c.json({ error: "invalid_credentials" }, 401);
@@ -179,6 +179,9 @@ authRouter.post("/bootstrap", async (c) => {
   if (!expectedSecret || !constantTimeEqual(expectedSecret, suppliedSecret)) {
     return c.json({ error: "setup_unavailable" }, expectedSecret ? 403 : 404);
   }
+  if (new TextEncoder().encode(c.env.PASSWORD_PEPPER ?? "").byteLength < 32) {
+    return c.json({ error: "password_hashing_unavailable" }, 503);
+  }
   const parsed = bootstrapSchema.safeParse(await c.req.json().catch(() => undefined));
   if (!parsed.success) return c.json({ error: "invalid_bootstrap_details", details: parsed.error.flatten() }, 400);
 
@@ -189,7 +192,7 @@ authRouter.post("/bootstrap", async (c) => {
   const sessionId = newId();
   const rawToken = randomToken();
   const tokenHash = await sha256(rawToken);
-  const credential = await hashPassword(parsed.data.password);
+  const credential = await hashPassword(parsed.data.password, c.env.PASSWORD_PEPPER ?? "");
   const results = await c.env.DB.batch([
     c.env.DB.prepare(`INSERT INTO app_users (id, email, display_name, global_role)
       SELECT ?, ?, ?, 'super_admin' WHERE EXISTS (SELECT 1 FROM system_bootstrap WHERE id = 1 AND state = 'pending')`)
@@ -290,7 +293,7 @@ authRouter.put("/mfa-policy", async (c) => {
   if (!(await allowAuthAttempt(c.env, "mfa-policy", actor.id, 10))) return c.json({ error: "mfa_rate_limited" }, 429);
   const credential = await c.env.DB.prepare("SELECT password_hash,password_salt,iterations FROM password_credentials WHERE user_id=?")
     .bind(actor.id).first<Pick<CredentialRow, "password_hash" | "password_salt" | "iterations">>();
-  if (!credential || !(await verifyPassword(input.data.password, credential.password_salt, credential.password_hash, credential.iterations)))
+  if (!credential || !(await verifyPassword(input.data.password, credential.password_salt, credential.password_hash, credential.iterations, c.env.PASSWORD_PEPPER)))
     return c.json({ error: "current_password_invalid" }, 401);
   const enabled = input.data.enabled ? 1 : 0;
   const [updated, , currentSession] = await c.env.DB.batch([
@@ -331,7 +334,7 @@ authRouter.post("/mfa/enroll", async (c) => {
     return c.json({ error: "mfa_rate_limited" }, 429);
   const credential = await c.env.DB.prepare("SELECT password_hash,password_salt,iterations FROM password_credentials WHERE user_id=?")
     .bind(actor.id).first<Pick<CredentialRow, "password_hash" | "password_salt" | "iterations">>();
-  if (!credential || !(await verifyPassword(parsed.data.password, credential.password_salt, credential.password_hash, credential.iterations)))
+  if (!credential || !(await verifyPassword(parsed.data.password, credential.password_salt, credential.password_hash, credential.iterations, c.env.PASSWORD_PEPPER)))
     return c.json({ error: "current_password_invalid" }, 401);
   const secret = crypto.getRandomValues(new Uint8Array(20));
   const result = await c.env.DB.prepare(`
@@ -404,7 +407,7 @@ authRouter.delete("/mfa", async (c) => {
     return c.json({ error: "mfa_rate_limited" }, 429);
   const credential = await c.env.DB.prepare("SELECT password_hash,password_salt,iterations FROM password_credentials WHERE user_id=?")
     .bind(actor.id).first<Pick<CredentialRow, "password_hash" | "password_salt" | "iterations">>();
-  if (!credential || !(await verifyPassword(parsed.data.password, credential.password_salt, credential.password_hash, credential.iterations)))
+  if (!credential || !(await verifyPassword(parsed.data.password, credential.password_salt, credential.password_hash, credential.iterations, c.env.PASSWORD_PEPPER)))
     return c.json({ error: "current_password_invalid" }, 401);
   const factor = await activeStaffFactor(c.env.DB, actor.id);
   if (!factor || !(await consumeStaffFactor(c.env, actor.id, factor, parsed.data.code)))
@@ -453,12 +456,12 @@ authRouter.post("/change-password", async (c) => {
     FROM password_credentials WHERE user_id = ?`).bind(actor.id).first<Pick<CredentialRow, "password_hash" | "password_salt" | "iterations">>();
   if (!row) return c.json({ error: "credential_unavailable" }, 409);
   if (!actor.mustChangePassword) {
-    if (!parsed.data.currentPassword || !(await verifyPassword(parsed.data.currentPassword, row.password_salt, row.password_hash, row.iterations))) {
+    if (!parsed.data.currentPassword || !(await verifyPassword(parsed.data.currentPassword, row.password_salt, row.password_hash, row.iterations, c.env.PASSWORD_PEPPER))) {
       return c.json({ error: "current_password_invalid" }, 401);
     }
   }
 
-  const nextCredential = await hashPassword(parsed.data.newPassword);
+  const nextCredential = await hashPassword(parsed.data.newPassword, c.env.PASSWORD_PEPPER ?? "");
   const rawToken = randomToken();
   const tokenHash = await sha256(rawToken);
   const sessionId = newId();

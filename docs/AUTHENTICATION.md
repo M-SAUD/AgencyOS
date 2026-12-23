@@ -4,20 +4,23 @@ This document describes the current Worker implementation, not a separate identi
 
 ## Passwords and bcrypt
 
-The application does **not** generate or verify bcrypt hashes. It uses PBKDF2-HMAC-SHA-256 through the Worker's Web Crypto API. Cloudflare documents PBKDF2 support for key derivation in [Workers Web Crypto](https://developers.cloudflare.com/workers/runtime-apis/web-crypto/). The implementation is in [`worker/security.ts`](../worker/security.ts).
+The application does **not** generate or verify bcrypt hashes. It uses PBKDF2-HMAC-SHA-256 through the Worker's Web Crypto API. Cloudflare's Worker runtime rejects a PBKDF2 call above 100,000 iterations; the [Cloudflare `workerd` issue](https://github.com/cloudflare/workerd/issues/1346) documents the limit. The implementation is in [`worker/security.ts`](../worker/security.ts).
 
 When a password is created or changed, the Worker:
 
 1. Generates a fresh, cryptographically random 16-byte salt.
 2. Normalizes the password to Unicode NFC and encodes it as UTF-8.
-3. Derives 256 bits using PBKDF2 with SHA-256 and 600,000 iterations.
-4. Stores the derived value and salt as hexadecimal, along with the iteration count, in D1's `password_credentials` table. The plaintext password is not stored there.
+3. Computes HMAC-SHA-256 of the password using the deployment's `PASSWORD_PEPPER` Worker secret.
+4. Derives 256 bits from that value using PBKDF2-HMAC-SHA-256 with 100,000 iterations, the maximum supported by Workers.
+5. Stores the version marker, derived value and salt in D1's `password_credentials` table. The pepper and plaintext password are not stored there.
 
-The first-admin and password-change endpoints require a password length from 12 to 128, with no additional letter, number, or symbol composition rule. The sign-in endpoint accepts up to 256 characters so it can verify existing credentials. The Worker accepts stored PBKDF2 iteration counts from 100,000 through 2,000,000; new passwords use the current 600,000 count.
+The first-admin and password-change endpoints require 12–128 characters, without a letter, number or symbol composition rule. Sign-in accepts up to 256 characters. The `PASSWORD_PEPPER` must be a separate random secret of at least 32 bytes. Keep it in Worker Secrets, never D1, source control, shell history or chat. Keep it unchanged: replacing it makes peppered credentials unverifiable unless users reset their passwords. The local equivalent belongs in the ignored `.dev.vars` file.
 
-On sign-in the Worker repeats the derivation with the stored salt and iteration count and compares the result against the stored value. An unknown email still causes a derivation with a dummy value. Passwords are not reversible, and two accounts using the same password will normally have different salts and hashes.
+On sign-in the Worker repeats the derivation with the stored salt, configured pepper and 100,000 iterations and compares the result against the stored value. The `pbkdf2-p1$` prefix identifies this peppered format. An unknown email still causes a derivation with a dummy value. Passwords are not reversible, and two accounts using the same password will normally have different salts and hashes.
 
-An existing bcrypt string cannot be pasted into this table and expected to work. Supporting bcrypt would require an explicitly implemented and tested verifier, an algorithm identifier for credentials, and a safe migration strategy that retains access to existing PBKDF2 accounts. Merely adding a bcrypt package does not migrate users. Cloudflare's Web Crypto algorithm list includes PBKDF2 but does not list bcrypt; compatibility and CPU limits for any separately chosen bcrypt implementation would need to be evaluated on the actual Worker configuration. No bcrypt migration is implemented here.
+This work factor is below the [OWASP Password Storage recommendation](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) of 600,000 PBKDF2-HMAC-SHA-256 iterations because Workers rejects larger single-call values. The separate Worker secret protects stored hashes from a database-only compromise; it does not protect against an attacker who also obtains the Worker secret. On the Workers Free plan, verify the deployed bootstrap and sign-in with Worker CPU metrics because each request has a 10 ms CPU budget. Older unprefixed PBKDF2 credentials above 100,000 iterations cannot be verified by Cloudflare Workers.
+
+An existing bcrypt string cannot be pasted into this table and expected to work. There is no bcrypt verifier or bcrypt migration. The app uses its versioned, peppered PBKDF2 format instead.
 
 ## First administrator and other accounts
 

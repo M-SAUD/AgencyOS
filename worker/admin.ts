@@ -311,7 +311,7 @@ router.post("/api/admin/users/:userId/reset-password", async (c) => {
   if (actor.id === userId) return c.json({ error: "cannot_reset_own_password" }, 409);
 
   const temporaryPassword = randomPassword();
-  const credential = await hashPassword(temporaryPassword);
+  const credential = await hashPassword(temporaryPassword, c.env.PASSWORD_PEPPER ?? "");
   await c.env.DB.batch([
     c.env.DB.prepare(`UPDATE app_users SET must_change_password = 1 WHERE id = ?`).bind(userId),
     c.env.DB.prepare(`INSERT INTO password_credentials (user_id, password_hash, password_salt, iterations)
@@ -345,7 +345,7 @@ router.post("/api/admin/users", async (c) => {
 
   const userId = newId();
   const temporaryPassword = randomPassword();
-  const credential = await hashPassword(temporaryPassword);
+  const credential = await hashPassword(temporaryPassword, c.env.PASSWORD_PEPPER ?? "");
   await c.env.DB.batch([
     c.env.DB.prepare(`INSERT INTO app_users (id, email, display_name, global_role, must_change_password)
       VALUES (?, ?, ?, ?, 1)`).bind(userId, email, parsed.data.displayName, parsed.data.role),

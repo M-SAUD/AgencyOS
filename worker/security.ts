@@ -1,6 +1,7 @@
 const encoder = new TextEncoder();
-export const PASSWORD_ITERATIONS = 600_000;
+export const PASSWORD_ITERATIONS = 100_000;
 export const SESSION_TTL_SECONDS = 12 * 60 * 60;
+const PEPPERED_HASH_PREFIX = "pbkdf2-p1$";
 
 export function newId(): string {
   return crypto.randomUUID();
@@ -36,10 +37,11 @@ export async function sha256(value: string): Promise<string> {
   return toHex(new Uint8Array(digest));
 }
 
-export async function hashPassword(password: string): Promise<{ hash: string; salt: string; iterations: number }> {
+export async function hashPassword(password: string, pepper: string): Promise<{ hash: string; salt: string; iterations: number }> {
+  if (encoder.encode(pepper).byteLength < 32) throw new Error("password_pepper_not_configured");
   const salt = crypto.getRandomValues(new Uint8Array(16));
   return {
-    hash: await derivePassword(password, salt, PASSWORD_ITERATIONS),
+    hash: `${PEPPERED_HASH_PREFIX}${await derivePassword(password, salt, PASSWORD_ITERATIONS, pepper)}`,
     salt: toHex(salt),
     iterations: PASSWORD_ITERATIONS,
   };
@@ -50,14 +52,29 @@ export async function verifyPassword(
   saltHex: string,
   expectedHash: string,
   iterations: number,
+  pepper?: string,
 ): Promise<boolean> {
-  if (iterations < 100_000 || iterations > 2_000_000 || !/^[\da-f]{32,}$/iu.test(saltHex)) return false;
-  const actual = await derivePassword(password, fromHex(saltHex), iterations);
-  return constantTimeEqual(actual, expectedHash.toLowerCase());
+  const peppered = expectedHash.startsWith(PEPPERED_HASH_PREFIX);
+  const storedHash = peppered ? expectedHash.slice(PEPPERED_HASH_PREFIX.length) : expectedHash;
+  if (iterations !== PASSWORD_ITERATIONS || !/^[\da-f]{32,}$/iu.test(saltHex) || !/^[\da-f]{64}$/iu.test(storedHash)) return false;
+  if (peppered && (!pepper || encoder.encode(pepper).byteLength < 32)) return false;
+  const actual = await derivePassword(password, fromHex(saltHex), iterations, peppered ? pepper : undefined);
+  return constantTimeEqual(actual, storedHash.toLowerCase());
 }
 
-async function derivePassword(password: string, salt: Uint8Array, iterations: number): Promise<string> {
-  const material = await crypto.subtle.importKey("raw", encoder.encode(password.normalize("NFC")), "PBKDF2", false, ["deriveBits"]);
+async function derivePassword(password: string, salt: Uint8Array, iterations: number, pepper?: string): Promise<string> {
+  let passwordBytes = encoder.encode(password.normalize("NFC"));
+  if (pepper !== undefined) {
+    const pepperKey = await crypto.subtle.importKey(
+      "raw",
+      encoder.encode(pepper),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+    passwordBytes = new Uint8Array(await crypto.subtle.sign("HMAC", pepperKey, passwordBytes));
+  }
+  const material = await crypto.subtle.importKey("raw", passwordBytes, "PBKDF2", false, ["deriveBits"]);
   const saltBuffer = new Uint8Array(salt.byteLength);
   saltBuffer.set(salt);
   const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: saltBuffer, iterations }, material, 256);

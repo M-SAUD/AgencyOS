@@ -20,6 +20,7 @@ export interface Bindings {
   MAX_FILES_PER_RECORD?: string;
   FILE_UPLOADS_ENABLED?: string;
   BOOTSTRAP_SECRET?: string;
+  PASSWORD_PEPPER?: string;
   APP_URL?: string;
   STUDIO_NAME?: string;
   STUDIO_TIMEZONE?: string;

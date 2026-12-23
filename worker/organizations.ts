@@ -153,7 +153,7 @@ router.post("/api/admin/organizations", async (c) => {
   const auditId = newId();
   const temporaryPassword = existing ? undefined : randomPassword();
   const credential = temporaryPassword
-    ? await hashPassword(temporaryPassword)
+    ? await hashPassword(temporaryPassword, c.env.PASSWORD_PEPPER ?? "")
     : undefined;
   const statements = [];
   if (!existing && credential) {
@@ -362,7 +362,7 @@ router.post("/api/orgs/:organizationId/members", async (c) => {
   const userId = existing?.id ?? newId();
   const temporaryPassword = existing ? undefined : randomPassword();
   const credential = temporaryPassword
-    ? await hashPassword(temporaryPassword)
+    ? await hashPassword(temporaryPassword, c.env.PASSWORD_PEPPER ?? "")
     : undefined;
   const statements = [];
   if (!existing && credential) {

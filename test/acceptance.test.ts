@@ -517,7 +517,7 @@ describe("platform acceptance rules", () => {
     const fixture = await createOrganization();
     const other = await createOrganization();
     const password = "Synthetic staff password";
-    const credential = await hashPassword(password);
+    const credential = await hashPassword(password, env.PASSWORD_PEPPER ?? "test-only-password-pepper-32-bytes-minimum");
     await env.DB.prepare(
       "INSERT INTO password_credentials(user_id,password_hash,password_salt,iterations) VALUES(?,?,?,?)",
     )

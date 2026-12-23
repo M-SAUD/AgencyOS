@@ -17,6 +17,7 @@
     "APP_MODE": "test",
     "MAX_UPLOAD_BYTES": "20971520",
     "BOOTSTRAP_SECRET": "test-only-bootstrap-secret",
+    "PASSWORD_PEPPER": "test-only-password-pepper-32-bytes-minimum",
     "TURNSTILE_ENABLED": "false",
     "TURNSTILE_SITE_KEY": "",
     "TURNSTILE_HOSTNAMES": "",
